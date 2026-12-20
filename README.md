@@ -50,7 +50,7 @@ flowchart LR
 
 | 技能 | 定位 | 解决什么痛点 |
 |---|---|---|
-| [`team-progress-cn`](./skills/team/team-progress-cn/SKILL.md) | **多人项目统一进度看板** | 分开统计集成验收与分支自报，显示待合入和落后提交，校验个人档案与证据，生成 `PROGRESS.md` 和可筛选阻塞、待复验事项的离线看板 |
+| [`team-progress-cn`](./skills/team/team-progress-cn/SKILL.md) | **多人项目进度和提交检查** | 校验个人档案与交接单目录，拦截越界改动，登记可独立清理的自测功能。区分集成验收与分支自报，生成 `PROGRESS.md` 和离线团队看板 |
 
 ---
 
