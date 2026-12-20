@@ -3,7 +3,7 @@ name: vibe-playbook-cn
 description: >-
   面向零基础/不会写代码的新手团队或学生，编写纯 Vibe Coding 零代码保姆级开发手册与两段式施工蓝图的技能。
   当用户要把现有工程、比赛项目或半成品交接给基础薄弱的团队/学生，要求“写保姆级开发步骤/零代码施工计划/面向不会写代码学生的纯 Vibe Coding 手册/配好每步用什么模型专家和市场 Skill/排除内部指导文档再交接”时激活。
-  不用于教开发者亲自手写代码（见 tutorial-author-cn）或多人分支中期进度看板治理（见 team-progress-cn）。
+  不用于教开发者亲自手写代码（见 tutorial-author-cn）或多人分支提验与交付管理（见 team-progress-cn）。
 ---
 
 # 零代码 Vibe Coding 保姆手册编写技能（Vibe Playbook CN）

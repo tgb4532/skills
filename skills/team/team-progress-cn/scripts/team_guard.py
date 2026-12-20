@@ -14,7 +14,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from build_progress_board import fields, parse, request_at, require, review_policy, validate
+from review_requests import fields, parse, request_at, require, review_policy, validate
 
 HOOK_MARK = "# team-progress-cn managed hook"
 SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
@@ -52,8 +52,12 @@ def policy_at(path):
                 "godot_playtests 应为对象，exempt 应为路径数组")
         for exempt in playtests.get("exempt", []):
             checked_path(exempt)
+    # Accept old installations without silently turning off their delivery gate.
     if "review_board" in policy:
-        checked_path(policy["review_board"])
+        require("review_config" not in policy, "请只配置一份验收记录")
+        policy["review_config"] = policy.pop("review_board")
+    if "review_config" in policy:
+        checked_path(policy["review_config"])
     members = policy.get("members")
     require(isinstance(members, dict) and members, "未配置成员")
     ids = set()
@@ -256,7 +260,7 @@ def validate_delta(policy, name, base, head="", *, delivery=True):
         data = read_json(head, report)
         validate(data, report)
         require(data["id"] == owner["id"] and data["branch"] == name, f"{report} 身份或分支不匹配")
-        if "review_board" in policy:
+        if "review_config" in policy:
             previous = read_json(base, report)["tasks"] if report in snapshot(base) else []
             prior = {t["id"]: t for t in previous}
             for task in data["tasks"]:
@@ -268,7 +272,7 @@ def validate_delta(policy, name, base, head="", *, delivery=True):
         for task in data["tasks"]:
             for link in re.findall(r"(?<![\w./])(?:[\w.-]+/)*docs/[\w./-]+\.md", task.get("evidence", "")):
                 require(link in files, f"{task['id']} 证据路径失效 {link}，请改为现路径或历史提交号")
-    if "review_board" in policy and not delivery:
+    if "review_config" in policy and not delivery:
         if paths:
             check_links(head)
         print(f"日常提交通过 {name} · {len(paths)} 个变更路径，未提验")
@@ -287,7 +291,7 @@ def review(policy, name, head, base=None, target=None, *, delivery=True):
     head = rev(head)
     ancestor = git("merge-base", base, head).strip()
     validate_delta(policy, name, ancestor, head, delivery=delivery)
-    if "review_board" in policy and delivery:
+    if "review_config" in policy and delivery:
         code = submission_task(head)
         require(code, "正式提验的提交标题应为 提验 任务编号")
         owner = policy["members"][name]
@@ -314,8 +318,7 @@ def submission_task(sha):
 
 def check_approval(policy, parent, sha, expected=None):
     """Read approvals from the trusted integration parent, never the incoming tree."""
-    board = read_json(parent, policy["review_board"])
-    queue = review_policy(board)
+    queue = review_policy(read_json(parent, policy["review_config"]))
     require(queue is not None, "集成基线缺少 review_queue")
     returned, approved, _ = queue
     code = submission_task(sha)
@@ -373,13 +376,13 @@ def merged_changes(policy, old, new):
     """Check the actual integrated changes, including conflict resolutions."""
     if not old.strip("0"):
         return
-    if "review_board" in policy:
+    if "review_config" in policy:
         require(not git("log", "--first-parent", "--no-merges", "--grep=^提验 ", "--format=%H",
                         old + ".." + new).strip(), "禁止直接快进提验分支，请按已验提交 --no-ff 合入")
     for line in git("rev-list", "--first-parent", "--merges", "--parents", old + ".." + new).splitlines():
         commit, parent, *others = line.split()
         require(len(others) == 1, "请一次只集成一名成员")
-        if "review_board" in policy:
+        if "review_config" in policy:
             name = check_approval(policy, parent, others[0])
             verify_merge_tree(parent, others[0], commit)
             validate_delta(policy, name, parent, commit)
@@ -408,11 +411,11 @@ def push(policy):
         if name == policy["base"]:
             merged_changes(policy, old, sha)
         elif name == policy["release"]:
-            if "review_board" in policy:
+            if "review_config" in policy:
                 base = pending.get("refs/heads/" + policy["base"]) or rev(policy["remote"] + "/" + policy["base"])
                 release_check(policy, old, sha, base)
         else:
-            delivery = "review_board" not in policy or bool(submission_task(sha))
+            delivery = "review_config" not in policy or bool(submission_task(sha))
             review(policy, name, sha, delivery=delivery)
 
 
@@ -504,7 +507,7 @@ def install(policy_path, policy):
         require(not dest.is_symlink() and (not dest.exists() or HOOK_MARK in dest.read_text("utf8").splitlines()),
                 f"已存在其他 {hook}，未覆盖")
     managed.mkdir(parents=True, exist_ok=True)
-    for source in (HERE / "team_guard.py", HERE / "build_progress_board.py", policy_path):
+    for source in (HERE / "team_guard.py", HERE / "review_requests.py", policy_path):
         target = managed / ("team_policy.json" if source == policy_path else source.name)
         require(not target.is_symlink(), f"拒绝覆盖链接 {target}")
         shutil.copyfile(source, target)
@@ -545,7 +548,7 @@ def main():
         install(policy_path, policy)
     elif args.command == "check":
         if args.approved:
-            require("review_board" in policy, "本项目没有启用负责人验收")
+            require("review_config" in policy, "本项目没有启用负责人验收")
             require(args.target in (None, policy["base"]), "成员只能合入 " + policy["base"])
             base = rev(args.base or policy["remote"] + "/" + policy["base"])
             check_approval(policy, base, rev(args.head), args.branch)

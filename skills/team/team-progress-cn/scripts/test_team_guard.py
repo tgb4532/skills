@@ -249,11 +249,11 @@ class GuardTest(unittest.TestCase):
     def review_setup(self):
         self.git("switch", "develop")
         policy = json.loads((self.root / POLICY).read_text("utf8"))
-        policy.update(review_board="docs/progress/board.json", godot_playtests={})
+        policy.update(review_config="docs/progress/reviews.json", godot_playtests={})
         policy["members"][BRANCH]["game_entries"] = ["show.tscn"]
         self.write("show.tscn", '[gd_scene format=3]\n[node name="Game" type="Node3D"]\n')
         self.write(POLICY, policy)
-        self.write(policy["review_board"], {"review_queue": {"check_submissions": True}})
+        self.write(policy["review_config"], {"review_queue": {"check_submissions": True}})
         self.git("add", ".")
         self.git("commit", "-qm", "configure review queue")
         self.git("push", "origin", "develop")
@@ -300,14 +300,14 @@ class GuardTest(unittest.TestCase):
         self.git("branch", "main")
         self.git("push", "origin", "main", ok=False)
         record = dict(member="m4", task="M4-02", head=reviewed, verification="负责人核对可复现")
-        self.write("docs/progress/board.json", {"review_queue": {"approved": [record]}})
+        self.write("docs/progress/reviews.json", {"review_queue": {"approved": [record]}})
         self.git("commit", "-qam", "approve")
         self.guard("check", "--branch", BRANCH, "--base", "develop", "--head", BRANCH,
                    "--approved", ok=False)
         self.guard("check", "--branch", BRANCH, "--base", "develop", "--head", reviewed, "--approved")
         self.git("merge", "--no-ff", "-qm", "integrate exact tested version", reviewed)
         self.git("push", "origin", "develop")
-        result = self.run_cmd(sys.executable, "-B", "-X", "utf8", GUARD.with_name("build_progress_board.py"),
+        result = self.run_cmd(sys.executable, "-B", "-X", "utf8", GUARD.with_name("review_requests.py"),
                               "--integrated", "--json")
         self.assertEqual(json.loads(result)["tasks"]["done"], 1)
         # Simulate a pre-existing release branch in the disposable remote.
@@ -333,7 +333,7 @@ class GuardTest(unittest.TestCase):
         self.git("push", "origin", BRANCH)
         self.git("switch", "develop")
         record = dict(member="m4", task="M4-02", head=sha, verification="实际试听")
-        self.write("docs/progress/board.json", {"review_queue": {"approved": [record]}})
+        self.write("docs/progress/reviews.json", {"review_queue": {"approved": [record]}})
         self.git("commit", "-qam", "approve second only")
         msg = self.guard("check", "--branch", BRANCH, "--base", "develop", "--head", sha,
                          "--approved", ok=False)
@@ -352,7 +352,7 @@ class GuardTest(unittest.TestCase):
         self.git("push", "origin", BRANCH)
         self.git("switch", "develop")
         record = dict(member="m4", task="M4-01", head=reviewed, verification="检查说明书")
-        self.write("docs/progress/board.json", {"review_queue": {"approved": [record]}})
+        self.write("docs/progress/reviews.json", {"review_queue": {"approved": [record]}})
         self.git("commit", "-qam", "approve")
         self.git("merge", "--no-ff", "--no-commit", reviewed)
         self.write("art/docs/usage.md", "changed after approval")

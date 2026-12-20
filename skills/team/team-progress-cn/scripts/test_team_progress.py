@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-SCRIPT = Path(__file__).with_name("build_progress_board.py").resolve()
+SCRIPT = Path(__file__).with_name("review_requests.py").resolve()
 
 
 def member(mid, task_id, title):
@@ -49,7 +49,7 @@ class TeamProgressTest(unittest.TestCase):
             json.dumps(data, ensure_ascii=False), encoding=encoding
         )
 
-    def run_board(self, *args):
+    def run_cli(self, *args):
         return subprocess.run(
             [
                 sys.executable,
@@ -69,24 +69,25 @@ class TeamProgressTest(unittest.TestCase):
             check=False,
         )
 
-    def generate(self):
-        result = self.run_board()
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        return tuple(p.read_text(encoding="utf-8") for p in self.outputs)
+    def inspect_json(self):
+        result = self.run_cli("--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(any(p.exists() for p in self.outputs))
+        return json.loads(result.stdout)
 
     def test_check_is_read_only(self):
         inputs = {p: p.read_bytes() for p in self.data.iterdir()}
-        result = self.run_board("--check")
+        result = self.run_cli("--check")
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(
             inputs, {p: p.read_bytes() for p in self.root.rglob("*") if p.is_file()}
         )
 
     def test_dynamic_members_and_optional_scenes(self):
-        for output in self.generate():
-            self.assertIn("集成检查", output)
-            self.assertIn("关卡调试", output)
-            self.assertNotIn("19 场", output)
+        result = self.inspect_json()
+        self.assertIn("集成检查", str(result))
+        self.assertIn("关卡调试", str(result))
+        self.assertEqual(result["scenes"], [])
         self.write("member7.json", member("member7", "M7-01", "新增成员任务"))
         self.write(
             "story_scenes.json",
@@ -112,31 +113,32 @@ class TeamProgressTest(unittest.TestCase):
                 ],
             },
         )
-        for output in self.generate():
-            for text in ("新增成员任务", "首个场次", "末尾场次", "等待工程组发布"):
-                self.assertIn(text, output)
-            self.assertNotIn("19 场", output)
+        result = self.inspect_json()
+        for text in ("新增成员任务", "首个场次", "末尾场次", "等待工程组发布"):
+            self.assertIn(text, str(result))
+        self.assertEqual(result["acceptance"]["total"], 2)
 
-    def test_output_escaping(self):
-        title = "画面|声音 </ScRiPt><p>外部文本</p>"
-        self.write("member1.json", member("member1", "M1-01", title))
-        md, page = self.generate()
-        self.assertRegex(md, r"画面(?:\\\||&#124;|&#x7[cC];|&vert;)声音")
-        self.assertIn("外部文本", page)
-        self.assertNotIn("</script><p>外部文本", page.lower())
+    def test_no_reports_or_ordinary_updates(self):
+        self.write("member1.json", member("member1", "M1-01", "画面 | 声音"))
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertFalse(any(p.exists() for p in self.outputs))
+        self.assertIn("画面 | 声音", str(self.inspect_json()))
 
     def assert_rejected(self, name):
-        previous = {p: p.read_bytes() for p in self.outputs}
+        previous = {p: p.read_bytes() for p in self.data.iterdir()}
         for args in (("--check",), ()):
-            result = self.run_board(*args)
+            result = self.run_cli(*args)
             log = result.stdout + result.stderr
             self.assertNotEqual(result.returncode, 0, log)
             self.assertIn(name, log)
             self.assertNotIn("Traceback", log)
-            self.assertEqual(previous, {p: p.read_bytes() for p in self.outputs})
+            self.assertEqual(previous, {p: p.read_bytes() for p in self.data.iterdir()})
+            self.assertFalse(any(p.exists() for p in self.outputs))
 
     def test_invalid_records_preserve_previous_outputs(self):
-        self.generate()
+        self.inspect_json()
         for changes in (
             {"status": "unknown"},
             {"evidence": "   "},
@@ -152,12 +154,12 @@ class TeamProgressTest(unittest.TestCase):
                 self.assert_rejected("member1.json")
 
     def test_invalid_json_preserves_previous_outputs(self):
-        self.generate()
+        self.inspect_json()
         (self.data / "lead.json").write_text('{"tasks": [', encoding="utf-8")
         self.assert_rejected("lead.json")
 
     def test_invalid_scene_preserves_previous_outputs(self):
-        self.generate()
+        self.inspect_json()
         scene = {
             "id": "S-1",
             "name": "场次",
@@ -170,13 +172,13 @@ class TeamProgressTest(unittest.TestCase):
         self.assert_rejected("story_scenes.json")
 
     def test_roster_scene_count_and_duplicate_ids(self):
-        self.generate()
+        self.inspect_json()
         for config in (
             {"members": ["lead.json", "missing.json"]},
             {"members": ["lead.json"]},
             {"scene_count": 1},
         ):
-            self.write("board.json", config)
+            self.write("reviews.json", config)
             self.assert_rejected(
                 "missing.json"
                 if "missing.json" in config.get("members", [])
@@ -184,7 +186,7 @@ class TeamProgressTest(unittest.TestCase):
                 if "members" in config
                 else "story_scenes.json"
             )
-        self.write("board.json", {"scene_count": 2})
+        self.write("reviews.json", {"scene_count": 2})
         scene = {
             "id": "S1",
             "name": "初始",
@@ -225,12 +227,12 @@ class TeamProgressTest(unittest.TestCase):
     def seed(self):
         self.git("init", "-q", "-b", "develop")
         self.write(
-            "board.json", {"title": "主项目", "members": ["lead.json", "member1.json"]}
+            "reviews.json", {"title": "主项目", "members": ["lead.json", "member1.json"]}
         )
         self.commit("base")
 
     def snapshot(self, *args):
-        result = self.run_board("--json", *args)
+        result = self.run_cli("--json", *args)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertFalse(any(p.exists() for p in self.outputs))
         return json.loads(result.stdout)
@@ -259,24 +261,21 @@ class TeamProgressTest(unittest.TestCase):
         self.write("lead.json", member("lead", "L-01", "集成检查二"))
         self.commit("integration")
         self.write("member1.json", entry)
-        self.write("board.json", {"title": "本地预览"})
+        self.write("reviews.json", {"title": "本地预览"})
         view = self.snapshot("--integrated")
         git_info = view["members"][1]["_git"]
         self.assertEqual((git_info["unmerged"], git_info["behind"]), (2, 1))
-        self.assertEqual(view["changes"][0]["hash"], report)
         self.assertNotEqual(git_info["hash"], report)
         self.assertEqual(view["tasks"]["done"], 2)
         self.assertEqual(view["title"], "主项目")
-        self.assertEqual(
-            [r["id"] for r in view["changes"]], ["M1-01", "M1-02", "member1"]
-        )
+        self.assertFalse(view["changes"])
         self.assertNotIn("越界修改", str(view))
         preview = self.snapshot()
         self.assertEqual(preview["tasks"]["done"], 3)
         self.assertIn("预览", preview["source"])
 
     def queue(self, **settings):
-        self.write("board.json", {"title": "主项目", "members": ["lead.json", "member1.json"],
+        self.write("reviews.json", {"title": "主项目", "members": ["lead.json", "member1.json"],
                                   "review_queue": settings})
 
     def point_feature(self):
@@ -297,11 +296,11 @@ class TeamProgressTest(unittest.TestCase):
         self.queue(resolved_blockers=[dict(member="member1", task="M1-01", head=sha, next_step="请实测")])
         self.assertEqual(len(self.snapshot("--integrated")["blockers"]), 1)
         self.git("merge", "--ff-only", sha)
-        board = self.snapshot("--integrated")
-        self.assertFalse(board["blockers"])
-        self.assertIn("请实测", board["resolved_blockers"]["M1-01"])
-        self.assertEqual(board["tasks"]["done"], 1)
-        self.assertEqual(board["tasks"]["blocked"], 1)
+        view = self.snapshot("--integrated")
+        self.assertFalse(view["blockers"])
+        self.assertIn("请实测", view["resolved_blockers"]["M1-01"])
+        self.assertEqual(view["tasks"]["done"], 1)
+        self.assertEqual(view["tasks"]["blocked"], 1)
         m["tasks"][0]["blocked_by"] = "新阻塞"
         self.write("member1.json", m)
         self.commit("different blocker")
@@ -321,10 +320,10 @@ class TeamProgressTest(unittest.TestCase):
         self.git("switch", "-q", "develop")
         returned = [dict(member="member1", head=first, tasks=["M1-01", "M1-02"])]
         self.queue(returned=returned)
-        board = self.snapshot("--integrated")
-        self.assertTrue(board["local_review_filter"])
-        self.assertEqual(board["returned_tasks"], ["M1-01", "M1-02"])
-        self.assertEqual(board["changes"], [])
+        view = self.snapshot("--integrated")
+        self.assertTrue(view["local_review_filter"])
+        self.assertEqual(view["returned_tasks"], ["M1-01", "M1-02"])
+        self.assertEqual(view["changes"], [])
         self.assertNotIn("explicit_reviews", self.snapshot("--integrated", "--base-ref", "HEAD"))
         self.commit("reject old versions")
         self.git("switch", "-q", "feat/member1")
@@ -340,30 +339,96 @@ class TeamProgressTest(unittest.TestCase):
         self.write("member1.json", m)
         self.commit("ordinary push")
         self.point_feature()
-        board = self.snapshot("--integrated")
-        self.assertEqual(board["returned_tasks"], ["M1-02"])
-        self.assertEqual([r["id"] for r in board["changes"]], ["M1-01"])
-        self.assertEqual(board["changes"][0]["commit"], sha)
-        self.assertEqual(board["changes"][0]["detail"], "修复后按 F6")
-        self.assertEqual(board["tasks"]["done"], 1)
+        view = self.snapshot("--integrated")
+        self.assertEqual(view["returned_tasks"], ["M1-02"])
+        self.assertEqual([r["id"] for r in view["changes"]], ["M1-01"])
+        self.assertEqual(view["changes"][0]["commit"], sha)
+        self.assertEqual(view["changes"][0]["detail"], "修复后按 F6")
+        self.assertEqual(view["tasks"]["done"], 1)
         self.git("switch", "-q", "develop")
         self.queue(returned=returned, approved=[dict(member="member1", task="M1-01", head=sha,
                                                     verification="已从场景复验")])
         self.commit("verified exact version")
-        board = self.snapshot("--integrated")
-        self.assertFalse(board["changes"])
-        self.assertEqual(board["approved"][0]["commit"], sha)
-        self.assertEqual(board["tasks"]["done"], 1)
+        view = self.snapshot("--integrated")
+        self.assertFalse(view["changes"])
+        self.assertEqual(view["approved"][0]["commit"], sha)
+        self.assertEqual(view["tasks"]["done"], 1)
         self.git("switch", "-q", "feat/member1")
         self.git("commit", "--allow-empty", "-qm", "提验 M1-01")
         next_sha = self.point_feature()
-        board = self.snapshot("--integrated")
+        view = self.snapshot("--integrated")
         self.assertNotEqual(next_sha, sha)
-        self.assertEqual([r["commit"] for r in board["changes"]], [next_sha])
-        self.assertFalse(board["approved"])
+        self.assertEqual([r["commit"] for r in view["changes"]], [next_sha])
+        self.assertFalse(view["approved"])
         self.git("switch", "-q", "develop")
         self.git("merge", "--no-ff", "-qm", "integrate", next_sha)
         self.assertFalse(self.snapshot("--integrated")["changes"])
+
+    def test_start_day_fetches_once_and_ack_is_local(self):
+        self.seed()
+        self.queue(check_submissions=False)
+        self.commit("enable explicit review")
+        self.git("remote", "add", "origin", ".")
+        self.git("switch", "-qc", "feat/member1")
+        m = member("member1", "M1-01", "第一场")
+        m["tasks"][0].update(status="in_review", evidence="F6 从门口起步")
+        self.write("member1.json", m)
+        self.commit("提验 M1-01")
+        first = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", "develop")
+        self.assertEqual([x["commit"] for x in self.snapshot("--start-day")], [first])
+        self.assertEqual(self.snapshot("--start-day"), [])
+        self.assertEqual([x["commit"] for x in self.snapshot("--new")], [first])
+        self.assertNotEqual(self.run_cli("--ack", first[:7]).returncode, 0)
+        self.assertEqual(self.run_cli("--ack", first).returncode, 0)
+        self.assertEqual(self.snapshot("--new"), [])
+        self.assertEqual(self.snapshot("--integrated")["changes"][0]["commit"], first)
+        self.assertEqual(self.git("status", "--porcelain"), "")
+        self.git("switch", "-q", "feat/member1")
+        self.git("commit", "--allow-empty", "-qm", "daily")
+        self.point_feature()
+        self.assertEqual(self.snapshot("--new"), [])
+        self.git("commit", "--allow-empty", "-qm", "提验 M1-01")
+        second = self.git("rev-parse", "HEAD")
+        self.git("switch", "-q", "develop")
+        self.assertEqual(self.snapshot("--start-day"), [])
+        mark = self.root / ".git/team-progress-cn/notifications/last-check"
+        mark.write_text("2001-01-01", encoding="ascii")
+        self.assertEqual([r["commit"] for r in self.snapshot("--start-day")], [second])
+        self.assertNotEqual(self.run_cli("--ack", first).returncode, 0)
+        self.assertFalse(any(p.exists() for p in self.outputs))
+
+    def test_refresh_failure_does_not_consume_today(self):
+        self.seed()
+        self.queue()
+        self.commit("enable requests")
+        self.git("remote", "add", "origin", "./missing-remote")
+        self.assertNotEqual(self.run_cli("--start-day").returncode, 0)
+        self.assertFalse((self.root / ".git/team-progress-cn/notifications/last-check").exists())
+        self.git("remote", "set-url", "origin", ".")
+        self.assertEqual(self.snapshot("--start-day"), [])
+
+    def test_local_only_submission_does_not_notify(self):
+        self.seed()
+        self.queue()
+        self.commit("enable requests")
+        self.git("switch", "-qc", "feat/member1")
+        m = member("member1", "M1-01", "local")
+        m["tasks"][0].update(status="in_review", evidence="F6")
+        self.write("member1.json", m)
+        self.commit("提验 M1-01")
+        self.git("switch", "-q", "develop")
+        self.assertEqual(self.snapshot("--new"), [])
+        self.assertEqual(self.run_cli("--integrated").stdout, "")
+
+    def test_legacy_config_cannot_mask_duplicate_settings(self):
+        self.seed()
+        self.queue()
+        (self.data / "reviews.json").rename(self.data / "board.json")
+        self.commit("old configuration")
+        self.assertTrue(self.snapshot("--integrated", "--base-ref", "HEAD")["explicit_reviews"])
+        self.queue()
+        self.assert_rejected("reviews.json")
 
     def test_review_requires_explicit_task_and_trusted_guard(self):
         self.seed()
@@ -382,30 +447,30 @@ class TeamProgressTest(unittest.TestCase):
         self.write("member1.json", m)
         self.commit("提验 M1-01")
         valid = self.point_feature()
-        board = self.snapshot("--integrated")
-        self.assertEqual(board["review_issues"], [])
-        self.assertEqual(board["changes"][0]["commit"], valid)
+        view = self.snapshot("--integrated")
+        self.assertEqual(view["review_issues"], [])
+        self.assertEqual(view["changes"][0]["commit"], valid)
         self.git("commit", "--allow-empty", "-qm", "提验 M2-03")
         self.point_feature()
-        board = self.snapshot("--integrated")
-        self.assertEqual([r["commit"] for r in board["changes"]], [valid])
-        self.assertIn("M2-03", board["review_issues"][0])
+        view = self.snapshot("--integrated")
+        self.assertEqual([r["commit"] for r in view["changes"]], [valid])
+        self.assertIn("M2-03", view["review_issues"][0])
         (self.root / "art").mkdir()
         (self.root / "art" / "motion.gd").write_text("extends Node", "utf8")
         self.git("add", "art")
         self.commit("提验 M1-01")
         self.point_feature()
-        board = self.snapshot("--integrated")
-        self.assertEqual(board["changes"], [])
-        self.assertIn("待补实机场景", str(board["review_issues"]))
+        view = self.snapshot("--integrated")
+        self.assertEqual(view["changes"], [])
+        self.assertIn("待补实机场景", str(view["review_issues"]))
 
     def test_bad_review_config_cannot_overwrite_outputs(self):
         self.seed()
-        self.generate()
+        self.inspect_json()
         self.queue(returned=[dict(member="member1", head="HEAD", tasks=["M1-01"])])
-        self.assert_rejected("board.json")
+        self.assert_rejected("reviews.json")
         self.queue(approved=[dict(member="member1", head="1"*40, task="M1-01")])
-        self.assert_rejected("board.json")
+        self.assert_rejected("reviews.json")
 
     def test_branch_missing_behind_in_sync_and_invalid_base(self):
         self.seed()
@@ -420,7 +485,7 @@ class TeamProgressTest(unittest.TestCase):
         view = self.snapshot("--integrated")
         self.assertEqual(view["members"][1]["_git"]["label"], "落后 1")
         self.assertEqual(view["changes"], [])
-        result = self.run_board("--integrated", "--base-ref", "nonexistent")
+        result = self.run_cli("--integrated", "--base-ref", "nonexistent")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("nonexistent", result.stderr)
         self.assertFalse(any(p.exists() for p in self.outputs))
@@ -431,7 +496,7 @@ class TeamProgressTest(unittest.TestCase):
         self.write("member1.json", {"tasks": []})
         self.commit("broken file on feature")
         view = self.snapshot("--integrated", "--base-ref", "develop")
-        self.assertIn("自报未计入", view["members"][1]["_git"]["note"])
+        self.assertEqual(view["members"][1]["_git"]["note"], "仅有本地分支")
         self.assertEqual(view["tasks"]["done"], 2)
         self.assertEqual(view["changes"], [])
 
