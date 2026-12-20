@@ -51,6 +51,8 @@ flowchart LR
 skills/
 ├── README.md
 ├── UPSTREAMS.md               # 可扩展的上游参考仓库清单（只登记、不直接全量安装）
+├── rules/
+│   └── GEMINI.md              # 全局常驻规则：每轮末尾标注本轮实际使用的 Skill（可复制到 ~/.gemini/config/GEMINI.md）
 ├── LICENSE
 └── skills/
     ├── learning/
@@ -89,11 +91,13 @@ skills/
 npx skills add tgb4532/skills
 ```
 
-### 方式二：手动复制到本地 Agent 全局技能目录
+### 方式二：手动复制到本地 Agent 全局目录
 
-克隆仓库后，将 `skills/learning/` 和 `skills/engineering/` 下的各个技能文件夹复制到：
-- **Antigravity / 通用 `.agents` 规范**：`~/.agents/skills/`（Windows：`%USERPROFILE%\.agents\skills\`）
-- **Claude Code**：`~/.claude/skills/`
+克隆仓库后：
+1. 将 `skills/learning/` 和 `skills/engineering/` 下的技能文件夹复制到：
+   - **Antigravity**：`~/.gemini/config/skills/`（Windows：`%USERPROFILE%\.gemini\config\skills\`）
+   - **Claude Code**：`~/.claude/skills/`
+2. （推荐）将 `rules/GEMINI.md` 复制到 **`~/.gemini/config/GEMINI.md`**，启用每轮末尾自动标注 `📌 本轮使用 Skill：...` 的调用追踪规则，方便持续优化迭代。
 
 ---
 
