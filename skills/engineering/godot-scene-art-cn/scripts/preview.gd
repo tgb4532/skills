@@ -1,6 +1,6 @@
 extends SceneTree
 ## Run with a graphical rendering driver in an isolated copy of the project.
-## -- res://scene.tscn /absolute/preview.png x z size pitch yaw hero [hero_y]
+## -- res://scene.tscn /absolute/preview.png x z size pitch yaw 0|1|res://hero.tscn [hero_y]
 
 const WORLD := "res://scenes/overworld_root.tscn"
 const HERO := "res://art/prefabs/hero_debugger.tscn"
@@ -64,6 +64,28 @@ func _add_world_lighting() -> bool:
 	return true
 
 
+func _light_standalone(scene: Node) -> void:
+	# Inspect the model under neutral fill when the host project has no light rig.
+	if scene is Light3D or not scene.find_children("*", "Light3D", true, false).is_empty():
+		return
+	if not scene.find_children("*", "WorldEnvironment", true, false).is_empty():
+		return
+	var sun := DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-48, -35, 0)
+	sun.shadow_enabled = true
+	root.add_child(sun)
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.84, 0.87, 0.9)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color.WHITE
+	env.ambient_light_energy = 0.54
+	var studio := WorldEnvironment.new()
+	studio.environment = env
+	root.add_child(studio)
+	print("preview: using temporary studio lighting")
+
+
 func _render() -> void:
 	var args := OS.get_cmdline_user_args()
 	if args.size() not in [8, 9]:
@@ -77,7 +99,13 @@ func _render() -> void:
 	if not output.is_absolute_path() or "://" in output or output.get_extension().to_lower() != "png":
 		_fail("expected an absolute PNG file path, got " + output)
 		return
+	var hero_path := HERO if args[7] == "1" else args[7]
+	if hero_path != "0" and (not hero_path.begins_with("res://") or ".." in hero_path.split("/")):
+		_fail("expected 0, 1 or res://path for the reference model")
+		return
 	for i in range(2, args.size()):
+		if i == 7:
+			continue
 		if not args[i].is_valid_float() or not is_finite(float(args[i])):
 			_fail("invalid numeric argument " + args[i])
 			return
@@ -87,24 +115,25 @@ func _render() -> void:
 	var pitch := float(args[5])
 	var yaw := float(args[6])
 	var hero_y := float(args[8]) if args.size() > 8 else 0.055
-	if size <= 0 or pitch <= 0 or pitch > 90 or args[7] not in ["0", "1"]:
-		_fail("expected size > 0, pitch in (0, 90] degrees and hero 0 or 1")
+	if size <= 0 or pitch <= 0 or pitch > 90:
+		_fail("expected size > 0 and pitch in (0, 90] degrees")
 		return
 	if DisplayServer.get_name() == "headless":
 		_fail("a graphical display is required. Remove --headless")
-		return
-	if path != WORLD and not _add_world_lighting():
-		_fail("missing WorldEnvironment or SunLight in " + WORLD)
 		return
 	var scene := _instantiate(path)
 	if scene == null:
 		_fail("could not instantiate scene or mesh " + path)
 		return
+	if path != WORLD and not _add_world_lighting():
+		_light_standalone(scene)
 	root.add_child(scene)
-	if args[7] == "1":
-		var hero := _instantiate(HERO) as Node3D
-		if hero == null:
-			_fail("could not load reference model " + HERO)
+	if hero_path != "0":
+		var hero := _instantiate(hero_path)
+		if not hero is Node3D:
+			if hero != null:
+				hero.free()
+			_fail("could not load 3D reference model " + hero_path)
 			return
 		hero.position = Vector3(x, hero_y, z)
 		hero.rotation_degrees.y = 30.0

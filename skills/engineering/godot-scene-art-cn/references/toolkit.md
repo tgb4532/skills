@@ -1,18 +1,36 @@
 # 离线低模建模与 Godot 预览工具用法
 
-本技能 `scripts/` 目录附带一套零第三方依赖的通用工具（仅需 Python 3.12/3.13 标准库 + Godot 4.x）：
+使用 Python 3.12/3.13 标准库与 Godot 4.7.2。以下命令在技能根目录运行。先设置环境变量 `GODOT_BIN`，或把第一行的 `$env:GODOT_BIN` 换成带引号的 Godot 可执行文件绝对路径。
 
 | 文件 | 用途 |
 | :--- | :--- |
-| `scripts/worldkit.py` | 轻量 Python 3D 低模几何构建库（盒体微倒角、圆柱、梁柱、球体、三角/四边面、分组与盒碰撞），输出 JSON 给 Godot 烘焙 |
-| `scripts/bake.gd` | Godot 无头烘焙脚本：将 `worldkit.py` 生成的几何体烘焙为 sRGB 顶点色压缩 `ArrayMesh`（`.res`）与 `.tscn` |
+| `scripts/worldkit.py` | Python 低模几何、顶点色、场景节点分组与碰撞 |
+| `scripts/bake.py` | 调用配方的 `build()`，写出二进制 `meshes.bin`，调用 Godot 烘焙网格并生成 `.tscn` |
+| `scripts/bake.gd` | 在临时项目中读取 `meshes.bin`，生成带 sRGB 顶点色的压缩 `ArrayMesh`（`.res`） |
 | `scripts/measure.gd` | 递归测量项目中 `.glb` / `.gltf` / `.fbx` / `.tscn` 的真实世界包围盒（含子节点变换与脚底 `min_y`），导出 JSON 方便定标缩放 |
-| `scripts/preview.gd` | 固定机位实机取景脚本：支持等距游玩视角、高位全景、`--thumbnail` 快速对照图 |
+| `scripts/preview.gd` | 用正交相机预览场景或网格，使用 Godot 的 `--resolution` 调整输出尺寸 |
 | `scripts/recipes/example.py` | 最小完整配方样例（双网格路灯 + 基座原点 + 独立碰撞），复制改名即可做新道具或新建筑 |
 
 ---
 
 ## 一、最小道具配方示例
+
+先试跑内置路灯。只运行可信 Python 配方，目标目录必须是现有项目之外的新目录。预览需要图形桌面。
+
+```powershell
+$godot = $env:GODOT_BIN
+$run = Join-Path ([IO.Path]::GetTempPath()) ("godot-art-" + [guid]::NewGuid().ToString("N"))
+python -B scripts/bake.py scripts/recipes/example.py $run --godot $godot
+if ($LASTEXITCODE -ne 0) { throw "烘焙失败" }
+& $godot --headless --path $run --script (Resolve-Path scripts/measure.gd).Path -- "$run/bounds.json" res://art/prefabs
+if ($LASTEXITCODE -ne 0) { throw "测量失败" }
+& $godot --path $run --resolution 768x432 --script (Resolve-Path scripts/preview.gd).Path -- res://art/prefabs/waylamp.tscn "$run/lamp.png" 0 0 3.4 22 35 0 0.63
+if ($LASTEXITCODE -ne 0) { throw "预览失败" }
+```
+
+核对 `lamp.png` 和 `bounds.json`。路灯由两份网格组成，总高约 2.251 米。确认后按原相对路径复制 `art/prefabs/waylamp.tscn` 和 `art/prefabs/waylamp/` 中的网格。临时工程与 `meshes.bin` 留在原处。
+
+预览脚本的 `--` 后依次填写资源路径、PNG 绝对路径、焦点 X/Z、正交高度、俯角、偏航角、参照模型、可选脚底 Y。镜头焦点 Y 为脚底 Y 加 0.495 米。参照模型用 `0` 关闭，或填 `res://` 下的模型路径。`1` 沿用旧项目的 `art/prefabs/hero_debugger.tscn`。预览优先借用旧项目主世界光照。没有该主世界时，独立场景沿用自带灯光或环境，裸模型自动使用临时补光。验收游戏内光照请再看正式相机。
 
 复制 `scripts/recipes/example.py`，保留 `from worldkit import Mesh, Scene` 与返回 `Scene` 的 `build()`：
 
@@ -20,7 +38,7 @@
 from worldkit import Mesh, Scene
 
 def build():
-    s = Scene("road_sign", region=False)
+    s = Scene("road_sign", directory="art/prefabs", region=False)
     post = Mesh()
     post.box((0, 0.7, 0), (0.18, 1.4, 0.18), "#754027", bevel=0.02)
     post.box((0.2, 1.15, 0), (0.85, 0.30, 0.08), "#D8B98A", bevel=0.02)
@@ -29,7 +47,7 @@ def build():
     return s
 ```
 
-脚底统一放在 `Y = 0`，正面朝向 `+Z`；若有随机散布，务必固定局部随机种子保证可复现。
+独立道具使用 `region=False`，避免引用原项目的区域脚本。外部资源需另外按原路径放入临时项目。脚底统一放在 `Y = 0`，正面朝向 `+Z`。随机散布时固定局部随机种子以便复现。
 
 ---
 
@@ -51,12 +69,13 @@ def build():
 
 ## 三、资产测量与定标（导入外部 `.glb`/`.fbx` 必做）
 
-在目标 Godot 项目根目录运行 `measure.gd` 测量实际包围盒（含 FBX 内部 `100x` 缩放与旋转）：
+将 `$project` 设为已导入资源的 Godot 项目副本目录，替换资产目录并沿用上面的 `$run`。输出路径在前，可接多个 `res://` 目录。
 
 ```powershell
-godot --headless --path . --script "<skill-dir>/scripts/measure.gd" -- res://art/packs --json bounds.json
+& $godot --headless --path $project --script (Resolve-Path scripts/measure.gd).Path -- "$run/assets.json" res://art/packs
 ```
 
-- **缩放系数** = `目标高度 / 实测 size.y`
+- JSON 以资源路径为键，值按 `[min_x, min_y, min_z, size_x, size_y, size_z]` 排列。
+- **缩放系数** = `目标高度 / 实测 size_y`
 - **脚底贴地偏移** = `-min_y * scale`
 - 每次修改场景后，用 `preview.gd` 在**同一机位**复拍对比，确认无穿插、悬空与遮挡再提交。
