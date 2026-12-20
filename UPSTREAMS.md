@@ -25,3 +25,4 @@
 | 2026-12-03 | `janestreet/agent_skills` | 融合 | `coding-mentor-cn` | 0～5 级技能图谱与掌握度标尺 |
 | 2026-12-20 | `mattpocock/skills` | 精选移植 & 融合 | `wait-what-cn` / `grill-me-cn` / `diagnosing-bugs-cn` / `code-review-cn` / `verify-before-done-cn` / `handoff-cn` / `research-cn` / `coding-mentor-cn` | 工程流闭环、去黑话熔断器、`teach` 掌握档案 |
 | 2026-12-20 | `pyverse-scene-art`（实战项目自研沉淀） | 通用化独立新增 | `godot-scene-art-cn` | 2.5D/3D 风格化场景构图与遮挡公式、可视化 `.tscn` 铁律、离线低模建模/烘焙/测量/预览通用脚本 |
+| 2026-12-20 | 实战项目自研（已检视全部 4 个上游仓确认无多人分支进度看板类技能） | 独立分类新增（`skills/team/`） | `team-progress-cn` | 一人一档 JSON 零合并冲突、证据/阻塞必填校验、Git 分支合入自动检测、`PROGRESS.md` 与离线 HTML 看板生成 |
