@@ -27,3 +27,4 @@
 | 2026-12-20 | `pyverse-scene-art`（实战项目自研沉淀） | 通用化独立新增 | `godot-scene-art-cn` | 2.5D/3D 风格化场景构图与遮挡公式、可视化 `.tscn` 铁律、离线低模建模/烘焙/测量/预览通用脚本 |
 | 2026-12-20 | 实战项目自研（已检视全部 4 个上游仓确认无多人分支进度看板类技能） | 独立分类新增（`skills/team/`） | `team-progress-cn` | 一人一档 JSON 零合并冲突、证据/阻塞必填校验、Git 分支合入检测、主动提验、每天首次开工查新与本机去重 |
 | 2026-12-20 | 实战项目自研（已检视全部 4 个上游仓确认无零代码 Vibe Coding 保姆手册类技能） | 独立分类新增（`skills/team/`） | `vibe-playbook-cn` | 双文档分离（AI 技术蓝图 + 零代码导演手册）、两段式保底先行、按任务检索 Skill、选择专业软件并实操验证、Git 存盘/后悔药与 `.gitignore` 内部指导文档隔离 |
+| 2026-12-20 | `backnotprop/pstack` (`technical-writing`) & `mattpocock/skills` (`perfect-docs`) | 路径 A 合并升级 | `tutorial-author-cn` | 零前向引用学习顺序、禁虚词写具体后果、每版可见结果，以及升级 `diff` 上方「📍 本版改了哪里」逐处改动清单 |
