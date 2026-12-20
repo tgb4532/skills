@@ -286,6 +286,65 @@ class GuardTest(unittest.TestCase):
         self.guard("check", "--branch", BRANCH)
         self.assertIn("缺少负责人", self.guard("check", "--branch", BRANCH, "--approved", ok=False))
 
+    def test_catalog_guard_checks_staged_progress_and_synced_branch(self):
+        self.review_setup()
+        self.git("switch", "develop")
+        catalog = "docs/tasks/m4.json"
+        spec = dict(id="m4", name="Art", branch=BRANCH, tasks=[dict(id="A", title="活动")],
+                    archived_tasks=[dict(id="B", title="保留")])
+        archive = dict(id="B", status="done", evidence="历史")
+        report = dict(id="m4", tasks=[archive])
+        self.write(catalog, spec)
+        self.write(PROFILE, report)
+        self.git("add", "docs")
+        self.git("commit", "-qm", "split")
+        self.git("push", "origin", "develop")
+        self.git("switch", BRANCH)
+        self.git("merge", "--ff-only", "origin/develop")
+        self.write(catalog, dict(spec, tasks=[]))
+        self.git("add", catalog)
+        self.assertIn("越界", self.guard("staged", ok=False))
+        self.git("restore", "--staged", "--worktree", catalog)
+        active = dict(id="A", status="in_progress")
+        for bad in (dict(report, next_focus="改派"), dict(report, tasks=[]),
+                    dict(report, tasks=[dict(archive, evidence="篡改")]),
+                    dict(report, tasks=[archive, dict(active, title="擅改")]),
+                    dict(report, tasks=[archive, dict(active, id="其他人的任务")]),
+                    dict(report, tasks=[archive, active, active]),
+                    dict(report, tasks=[archive, dict(active, status="done", evidence="自报")])):
+            self.write(PROFILE, bad)
+            self.git("add", PROFILE)
+            self.write(PROFILE, report)
+            self.guard("staged", ok=False)
+        self.write(PROFILE, dict(report, tasks=[archive, dict(active, status="in_review", evidence="复验说明")]))
+        self.git("add", PROFILE)
+        self.git("commit", "-qm", "提验 A")
+        self.git("push", "origin", BRANCH)
+        self.guard("check", "--branch", BRANCH)
+
+    def test_catalog_sync_push_uses_pending_develop_and_keeps_drafts_out(self):
+        self.review_setup()
+        self.write("art/draft.txt", "pending")
+        self.git("add", "art")
+        self.git("commit", "-qm", "draft")
+        self.git("push", "origin", BRANCH)
+        self.git("switch", "develop")
+        path = "docs/tasks/m4.json"
+        catalog = dict(id="m4", branch=BRANCH, name="Art", tasks=[dict(id="A", title="样件")])
+        self.write(PROFILE, dict(id="m4", tasks=[]))
+        self.write(path, dict(catalog, tasks=[dict(catalog["tasks"][0], status="done")]))
+        self.git("add", "docs")
+        self.assertIn("进度字段", self.guard("staged", ok=False))
+        self.write(path, catalog)
+        self.git("add", "docs")
+        self.git("commit", "-qm", "split")
+        self.git("switch", BRANCH)
+        self.git("merge", "--no-edit", "develop")
+        self.git("switch", "develop")
+        self.git("push", "--atomic", "origin", "develop", BRANCH)
+        self.assertFalse((self.root / "art/draft.txt").exists())
+        self.assertEqual(self.git("show", "origin/" + BRANCH + ":art/draft.txt"), "pending")
+
     def test_exact_approval_merge_and_release(self):
         profile = self.review_setup()
         profile["tasks"] = [dict(id="M4-02", title="说明", status="in_review", evidence="查看交接单")]
@@ -363,6 +422,52 @@ class GuardTest(unittest.TestCase):
         self.assertIn("合并内容与实测版本不一致", msg)
         self.assertIn("art/docs/extra.md", msg)
         self.assertIn("art/docs/usage.md", msg)
+
+    def test_delivery_plan_index_push_and_local_alerts(self):
+        self.git("switch", "-q", "develop")
+        reviews = "docs/progress/reviews.json"
+        plan_file = "docs/tasks/plan.json"
+        policy = json.loads((self.root / POLICY).read_text())
+        policy.update(review_config=reviews, delivery_plan=plan_file)
+        self.write(POLICY, policy)
+        self.write(reviews, dict(members=["m4.json"], scene_count=0, review_queue={},
+                                 delivery_plan=plan_file))
+        self.write("docs/progress/story_scenes.json", dict(scenes=[]))
+        self.write("docs/tasks/m4.json", dict(id="m4", name="Art", branch=BRANCH,
+                    tasks=[dict(id="A", title="样件", priority="P0", milestone="W1")]))
+        self.write(PROFILE, dict(id="m4", tasks=[]))
+        plan = dict(stages_per_week=[1], stages=[dict(id="S1", week="W1", goal="造型", test="旋转", scenes=[])],
+                    requirements=[dict(id="R", goal="美术", test="同框", stage="S1", tasks=["A"])],
+                    focus={"m4":"A"}, ideas=[], changes=[], verified={}, baseline=[])
+        self.write(plan_file, dict(plan, requirements=[]))
+        self.guard("install")
+        self.git("add", ".")
+        self.write(plan_file, plan)
+        self.assertIn("遗漏任务", self.git("commit", "-qm", "bad plan", ok=False))
+        self.git("add", plan_file)
+        self.git("commit", "-qm", "valid plan")
+        self.git("push", "-q", "origin", "develop")
+        self.git("switch", "-qc", "feat/fresh")
+        self.git("branch", "-f", BRANCH, "develop")
+        self.git("switch", "-q", BRANCH)
+        self.write(plan_file, dict(plan, focus={}))
+        self.git("add", plan_file)
+        self.assertIn("越界", self.git("commit", "-qm", "member changes schedule", ok=False))
+        self.git("restore", "--staged", "--worktree", plan_file)
+        self.write(PROFILE, dict(id="m4", tasks=[dict(id="A", status="blocked", blocked_by="缺道具")]))
+        self.git("add", PROFILE)
+        self.git("commit", "-qm", "ordinary work")
+        self.git("push", "-q", "origin", BRANCH)
+        self.git("switch", "-q", "develop")
+        def cli(*args):
+            return json.loads(self.run_cmd(sys.executable, "-B", "-X", "utf8",
+                                          GUARD.with_name("review_requests.py"), *args, "--json"))
+        self.assertEqual(cli("--start-day"), [])
+        self.assertEqual(cli("--alerts"), ["A · 缺道具"])
+        self.assertEqual(cli("--alerts"), [])
+        self.assertEqual(cli("--integrated", "--brief")["pending"], [])
+        self.assertEqual(cli("--member", "m4")["work"][0]["status"], "已安排")
+        self.assertEqual(self.git("status", "--porcelain").strip(), "")
 
     def test_legacy_and_install(self):
         self.git("switch", "develop")

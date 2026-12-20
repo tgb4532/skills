@@ -306,6 +306,47 @@ class TeamProgressTest(unittest.TestCase):
         self.commit("different blocker")
         self.assertEqual(self.snapshot("--integrated")["blockers"][0]["why"], "新阻塞")
 
+    def test_catalog_snapshots_use_the_same_revision_and_preserve_legacy(self):
+        self.seed()
+        original = self.git("rev-parse", "HEAD")
+        spec = member("member1", "M1-01", "样件")
+        spec.pop("updated_at")
+        spec["tasks"] = [dict(id="M1-01", title="样件"), dict(id="M1-02", title="新任务")]
+        spec["archived_tasks"] = [dict(id="M1-00", title="历史")]
+        catalog = self.root / "docs/tasks/member1.json"
+        catalog.parent.mkdir()
+        catalog.write_text(json.dumps(spec), "utf8")
+        self.git("add", "docs/tasks")
+        report = dict(id="member1", tasks=[dict(id="M1-00", status="done", evidence="旧记录"),
+                                           dict(id="M1-01", status="in_progress")])
+        self.write("member1.json", report)
+        self.write("reviews.json", {"members": ["lead.json", "member1.json"], "review_queue": {}})
+        self.commit("separate")
+        integrated = self.snapshot("--integrated")
+        m = integrated["members"][1]
+        self.assertEqual([t["status"] for t in m["tasks"]], ["in_progress", "todo"])
+        self.assertEqual(m["archived_tasks"][0]["evidence"], "旧记录")
+        self.assertEqual(integrated["tasks"]["total"], 3)
+        old = self.snapshot("--integrated", "--base-ref", original)
+        self.assertEqual(old["members"][1]["tasks"][0]["title"], "关卡调试")
+        self.git("switch", "-qc", "feat/member1")
+        report["tasks"][1].update(status="in_review", evidence="操作和复位")
+        self.write("member1.json", report)
+        self.commit("提验 M1-01")
+        sha = self.point_feature()
+        self.git("switch", "-q", "develop")
+        spec["tasks"][0]["title"] = "更名"
+        catalog.write_text(json.dumps(spec), "utf8")
+        self.git("commit", "-qam", "lead edits catalog only")
+        view = self.snapshot("--integrated")
+        self.assertEqual(view["members"][1]["tasks"][0]["title"], "更名")
+        self.assertEqual(view["changes"][0]["title"], "样件")
+        self.assertEqual(view["changes"][0]["commit"], sha)
+        self.git("switch", "-q", "feat/member1")
+        self.git("merge", "-q", "--no-edit", "develop")
+        self.assertEqual(self.inspect_json()["members"][1]["tasks"][0],
+                         dict(id="M1-01", title="更名", status="in_review", evidence="操作和复位"))
+
     def test_return_then_resubmit_only_one_task_and_pin_approved_version(self):
         self.seed()
         m = member("member1", "M1-01", "任务甲")

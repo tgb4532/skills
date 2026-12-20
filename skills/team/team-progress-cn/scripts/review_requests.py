@@ -15,6 +15,7 @@ from pathlib import Path
 
 STATUS = ("done", "in_review", "in_progress", "blocked", "todo")
 FOLDER = "docs/progress"
+CATALOG = "docs/tasks"
 CONFIG = "reviews.json"
 LEGACY_CONFIG = "board.json"
 SCENES = "story_scenes.json"
@@ -81,6 +82,68 @@ def validate(data, name, is_scene=False):
                     is_scene and text(item.get("note")), f"{loc} {status} 必填 {field}"
                 )
     return items
+
+
+def combine_report(report, name, catalog):
+    """Join a lead-owned catalog to sparse progress, without writing either file.
+
+    Older commits and projects without a catalog still use a complete profile.
+    Archive membership changes only in the catalog, so the underlying evidence
+    does not need to move between files when a task is retired or restored.
+    """
+    if catalog is None:
+        validate(report, name)
+        return report
+    location = f"{CATALOG}/{name}"
+    fields(catalog, ["id", "name", "branch"], location)
+    require(catalog["id"] == report.get("id"), f"{name} 与任务表成员不匹配")
+    require(not (set(report) - {"id", "updated_at", "tasks", "playtests"}),
+            f"{name} 仅写进度，分工和任务定义由负责人维护")
+    require(not ({"updated_at", "playtests"} & catalog.keys()), f"{location} 不能写成员进度")
+    require(isinstance(report.get("tasks"), list), f"{name} 缺少数组 tasks")
+    require(isinstance(report.get("playtests", []), list), f"{name} playtests 应为数组")
+    progress = {}
+    for item in report["tasks"]:
+        require(isinstance(item, dict), f"{name} 进度须为对象")
+        fields(item, ["id", "status"], name)
+        code = item["id"]
+        require(code not in progress, f"{name} {code} 编号重复")
+        require(not (set(item) - {"id", "status", "evidence", "blocked_by"}),
+                f"{name} {code} 只能写状态、证据与阻塞原因")
+        if item["status"] == "in_review":
+            fields(item, ["evidence"], code)
+        progress[code] = item
+    merged = {**catalog, **report}
+    seen = set()
+    for group in ("tasks", "archived_tasks"):
+        if group == "archived_tasks" and group not in catalog:
+            continue
+        definitions = catalog.get(group)
+        require(isinstance(definitions, list), f"{location} 缺少数组 {group}")
+        merged[group] = []
+        for item in definitions:
+            require(isinstance(item, dict), f"{location} 任务须为对象")
+            fields(item, ["id", "title"], location)
+            code = item["id"]
+            require(code not in seen, f"{location} {code} 编号重复")
+            seen.add(code)
+            require(not (set(item) - {"id", "title", "milestone", "priority", "note"}),
+                    f"{location} {code} 定义不能包含进度字段")
+            merged[group].append({**item, **progress.pop(code, {"status": "todo"})})
+        validate({**merged, "tasks": merged[group]}, name)
+    require(not progress, f"{name} 未分配的任务 " + ", ".join(sorted(progress)))
+    return merged
+
+
+def report_at(root, name, sha, *, optional=False):
+    """Both halves must come from this exact revision, including old receipts."""
+    raw = git(root, "show", f"{sha}:{FOLDER}/{name}")
+    if optional and raw is None:
+        return None
+    require(raw is not None, f"缺少 {name}")
+    catalog = git(root, "show", f"{sha}:{CATALOG}/{name}")
+    return combine_report(parse(raw, name), name,
+                          parse(catalog, name) if catalog is not None else None)
 
 
 def git(root, *args):
@@ -159,10 +222,8 @@ def check_submission(root, branch, target, sha, base):
 
 
 def request_at(root, filename, member, sha, code):
-    blob = git(root, "show", f"{sha}:{FOLDER}/{filename}")
-    require(blob is not None, f"缺少 {filename}")
-    report = parse(blob, filename)
-    tasks = validate(report, filename)
+    report = report_at(root, filename, sha)
+    tasks = report["tasks"]
     require(report["id"] == member["id"] and report["branch"] == member["branch"],
             f"{filename} 成员或分支字段不符")
     task = next((r for r in tasks if r["id"] == code), None)
@@ -230,7 +291,9 @@ def integrated_approvals(root, name, member, base, policy):
         if query(root, "log", "-1", "--format=%s", sha) != f"提验 {code}":
             continue
         record = request_at(root, name, member, sha, code)
-        if tasks[code] == record:
+        # 已按原提交验过的进度不随排期调整失效。进度或证据有改动仍需重验。
+        if all(tasks[code].get(k) == record.get(k)
+               for k in (tasks[code].keys() | record.keys()) - {"milestone", "priority"}):
             tasks[code].update(status="done", evidence=f"{sha[:7]} · {verification}")
 
 
@@ -247,8 +310,12 @@ def resolved_dependencies(root, name, member, base, records):
             continue
         if query(root, "merge-base", sha, base) != sha:
             continue
-        original = git(root, "show", f"{sha}:{FOLDER}/{name}")
-        if original is not None and blocked[code] in parse(original, name).get("tasks", []):
+        original = report_at(root, name, sha, optional=True)
+        # 负责人改了标题、周次或优先级，不能让同一条旧困难复活。
+        if original is not None and any(
+            all(t.get(k) == blocked[code].get(k) for k in ("id", "status", "blocked_by", "evidence"))
+            for t in original["tasks"]
+        ):
             notes[code] = sha[:7] + " · " + row["next_step"]
     return notes
 
@@ -298,6 +365,35 @@ def inspect_branch(root, name, member, data, base_sha, remote, shallow, policy=N
         info["note"] = "仅有本地分支"
     if ahead and ref != branch and policy is not None:
         requested_reviews(root, name, member, head, base_sha, policy, data)
+
+
+def development_signals(root, data, remote, base_sha):
+    """只读已同步分支的本人进度。不能用分支任务定义、审批或代码覆盖可信版本。"""
+    signals = {}
+    for member in data["members"]:
+        info = member["_git"]
+        if not info.get("unmerged") or not info["ref"].startswith(remote + "/"):
+            continue
+        sha = query(root, "rev-parse", "--verify", "refs/remotes/" + info["ref"])
+        if not sha or query(root, "merge-base", base_sha, sha) != base_sha:
+            continue
+        name = member["id"] + ".json"
+        raw = git(root, "show", f"{sha}:{FOLDER}/{name}")
+        catalog = git(root, "show", f"{base_sha}:{CATALOG}/{name}")
+        if raw is None or catalog is None:
+            continue
+        try:
+            report = combine_report(parse(raw, name), name, parse(catalog, name))
+        except ValueError:
+            data["review_issues"].append(f"{name} 进度格式有误，已沿用集成记录")
+            continue
+        current = {t["id"]: t for t in member["tasks"]}
+        for row in report["tasks"]:
+            if row["status"] in ("in_progress", "blocked"):
+                signals[row["id"]] = row
+                if row != current[row["id"]]:
+                    data.get("resolved_blockers", {}).pop(row["id"], None)
+    return signals
 
 
 def load_reviews(root, args):
@@ -401,8 +497,12 @@ def load_reviews(root, args):
     ids = {}
     shallow = query(root, "rev-parse", "--is-shallow-repository") == "true"
     for name in roster:
-        m = read(name)
-        tasks = validate(m, name)
+        if args.integrated:
+            m = report_at(root, name, base_sha)
+        else:
+            catalog = root / CATALOG / name
+            m = combine_report(read(name), name, parse(catalog.read_bytes(), name) if catalog.is_file() else None)
+        tasks = m["tasks"]
         for code in [m["id"], *(t["id"] for t in tasks)]:
             require(code not in ids, f"{name} 编号 {code} 与 {ids.get(code)} 重复")
             ids[code] = name
@@ -470,6 +570,21 @@ def load_reviews(root, args):
         ]
     data["tasks"] = counts([t for m in data["members"] for t in m["tasks"]])
     data["acceptance"] = counts(data["scenes"])
+    if config.get("delivery_plan"):
+        from team_plan import PLAN, brief, validate_plan
+        require(config["delivery_plan"] == PLAN, "排期文件路径有误")
+        raw = git(root, "show", f"{base_sha}:{PLAN}") if args.integrated else (root / PLAN).read_bytes()
+        require(raw is not None, f"缺少 {PLAN}")
+        plan = parse(raw, PLAN)
+        if any(getattr(args, key, None) for key in ("brief", "member", "alerts")):
+            if not args.integrated and policy and not shallow and base_sha:
+                for name, member in zip(roster, data["members"]):
+                    data["resolved_blockers"].update(resolved_dependencies(root, name, member, base_sha, resolutions))
+            signals = (development_signals(root, data, remote, base_sha)
+                       if args.integrated and not args.base_ref else {})
+            data["brief"] = brief(plan, data, signals)
+        else:
+            validate_plan(plan, data["members"], data["scenes"])
     return data
 
 
@@ -544,6 +659,7 @@ def first_today(root, folder, today):
 
 
 def main():
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--root", type=Path, default=Path.cwd(), help="项目根目录")
     cli.add_argument("--base-ref", help="指定基线，例如 develop、origin/develop 或提交号")
@@ -551,6 +667,9 @@ def main():
     cli.add_argument("--json", action="store_true", help="输出机器可读结果")
     group = cli.add_mutually_exclusive_group()
     group.add_argument("--check", action="store_true", help="只校验档案和提验")
+    group.add_argument("--brief", action="store_true", help="查看可玩阶段和每人一项重点")
+    group.add_argument("--member", help="查看本人当前任务和按周安排，例如 member2")
+    group.add_argument("--alerts", action="store_true", help="负责人开工时仅看新增困难和延期，不联网")
     group.add_argument("--new", action="store_true", help="只列尚未告知的有效提验，不联网")
     group.add_argument("--start-day", action="store_true", help="负责人每天首次开工时刷新并查新")
     group.add_argument("--ack", nargs="+", metavar="SHA", help="只记录已告知的完整提交号，不代表通过")
@@ -563,6 +682,9 @@ def main():
     today = dt.date.today().isoformat()
     lock = None
     try:
+        if args.alerts:
+            require(not args.base_ref, "历史基线不能产生提醒")
+            args.integrated = True
         if notifications:
             require(not args.base_ref, "历史基线只供查阅，不能生成或确认提醒")
             args.integrated = True
@@ -574,6 +696,31 @@ def main():
                     print("[]")
                 return 0
         data = load_reviews(root, args)
+        if args.brief or args.member or args.alerts:
+            from team_plan import display
+            require("brief" in data, "该版本没有启用按周计划")
+            report = data["brief"]
+            if args.alerts:
+                require(query(root, "branch", "--show-current") == data["base"]
+                        and data["base_ref"] != data["base"], "请在可信集成分支同步远端后检查困难")
+                cache = local_cache(root) / "risks.json"
+                old = parse(cache.read_bytes(), cache.name) if cache.is_file() else {}
+                new = [r for r in report["risks"] if r not in old.get("risks", [])]
+                print(json.dumps(new, ensure_ascii=False) if args.json else "\n".join(new))
+                sys.stdout.flush()
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                temp = cache.with_suffix(f".{os.getpid()}.tmp")
+                temp.write_text(json.dumps({"risks": report["risks"]}, ensure_ascii=False), encoding="utf8")
+                temp.replace(cache)
+                return 0
+            if args.member:
+                report["people"] = [p for p in report["people"] if p["id"] == args.member]
+                require(report["people"], "成员编号不存在")
+            if args.json:
+                print(json.dumps(report["people"][0] if args.member else report, ensure_ascii=False))
+            else:
+                display(report, args.member)
+            return 0
         if args.check:
             print(f"档案有效，{len(data['members'])} 人，{len(data['scenes'])} 场")
             for issue in data.get("review_issues", []):

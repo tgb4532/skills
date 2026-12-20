@@ -1,0 +1,15 @@
+{
+  "start_date": null,
+  "stages_per_week": [1],
+  "stages": [
+    {"id":"S1", "week":"W1", "goal":"打开第一扇门", "test":"靠近才能打开，离开重进可复位。", "scenes":["P1"]}
+  ],
+  "requirements": [
+    {"id":"R1", "stage":"S1", "goal":"门可以反复操作", "test":"远处按键无效，近处按键开门。", "tasks":["M1-01"]}
+  ],
+  "focus": {"lead":null, "member1":"M1-01"},
+  "baseline": ["L-01"],
+  "ideas": [{"id":"I1", "goal":"门把手高亮", "reason":"新玩家找不到交互位置"}],
+  "changes": [{"id":"C1", "summary":"增加重入房间后的复位测试", "tasks":["M1-01"]}],
+  "verified": {}
+}

@@ -14,7 +14,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from review_requests import fields, parse, request_at, require, review_policy, validate
+from review_requests import CATALOG, combine_report, fields, parse, request_at, require, review_policy, validate
 
 HOOK_MARK = "# team-progress-cn managed hook"
 SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
@@ -257,12 +257,26 @@ def validate_delta(policy, name, base, head="", *, delivery=True):
     require(not errors, name + "\n" + "\n".join(errors) + "\n允许 " + " ".join(owner["allow"] + [report]))
     if report in paths:
         require(report in files, f"不能删除 {report}")
-        data = read_json(head, report)
-        validate(data, report)
+        raw = read_json(head, report)
+        definitions = f"{CATALOG}/{owner['id']}.json"
+        # Catalog files are outside member permissions, even during a merge.
+        catalog = read_json(base, definitions) if definitions in files else None
+        data = combine_report(raw, report, catalog)
         require(data["id"] == owner["id"] and data["branch"] == name, f"{report} 身份或分支不匹配")
+        previous = read_json(base, report) if report in snapshot(base) else None
+        if catalog is not None and previous is not None:
+            current = {t["id"]: t for t in raw["tasks"]}
+            archived = {t["id"] for t in catalog.get("archived_tasks", [])}
+            prior_rows = {t["id"]: t for t in previous["tasks"]}
+            require(prior_rows.keys() <= current.keys(), f"{report} 不可删除已有进度，归档由负责人操作")
+            for code in archived:
+                require(current.get(code) == prior_rows.get(code), f"{code} 不可改写已归档记录")
+            for code, task in prior_rows.items():
+                if task["status"] == "done" and current[code] != task:
+                    require(current[code]["status"] == "in_review", f"{code} 已验项只能按原编号重新提验")
         if "review_config" in policy:
-            previous = read_json(base, report)["tasks"] if report in snapshot(base) else []
-            prior = {t["id"]: t for t in previous}
+            old_tasks = combine_report(previous, report, catalog)["tasks"] if previous is not None else []
+            prior = {t["id"]: t for t in old_tasks}
             for task in data["tasks"]:
                 old = prior.get(task["id"])
                 if task["status"] == "done":
@@ -296,11 +310,51 @@ def review(policy, name, head, base=None, target=None, *, delivery=True):
         require(code, "正式提验的提交标题应为 提验 任务编号")
         owner = policy["members"][name]
         request_at(Path.cwd(), owner["id"] + ".json", dict(owner, branch=name), head, code)
+        if policy.get("delivery_plan"):
+            # 以当前集成任务表为准，旧分支不能用已停用的编号提验。
+            catalog = read_json(base, f"{CATALOG}/{owner['id']}.json")
+            require(any(t["id"] == code for t in catalog["tasks"]), f"{code} 已停用或不属于本人")
+
+
+def check_plan(policy, ref):
+    """对暂存区或要推送的提交整体核对，禁止混入未暂存的修正。"""
+    if not policy.get("delivery_plan"):
+        return
+    from team_plan import PLAN, validate_plan
+    config = read_json(ref, policy["review_config"])
+    require(policy["delivery_plan"] == config.get("delivery_plan") == PLAN, "缺少受管排期配置")
+    profiles = []
+    for name in config["members"]:
+        checked_path(name)
+        report = read_json(ref, f"docs/progress/{name}")
+        catalog = None if report.get("branch") == policy["base"] else read_json(ref, f"{CATALOG}/{name}")
+        profiles.append(combine_report(report, name, catalog))
+    require({p["branch"]: p["id"] for p in profiles if p["branch"] != policy["base"]}
+            == {b: m["id"] for b, m in policy["members"].items()}, "分工和分支权限不一致")
+    scenes = []
+    if config.get("scene_count"):
+        path = "docs/progress/story_scenes.json"
+        scenes = validate(read_json(ref, path), path, is_scene=True)
+        require(len(scenes) == config["scene_count"], "场次数量与验收配置不一致")
+    validate_plan(read_json(ref, PLAN), profiles, scenes)
 
 
 def staged(policy):
     name = branch()
-    if name in (policy["base"], policy["release"]):
+    if name == policy["base"]:
+        # Check the index, including newly assigned tasks without progress yet.
+        changed = set(git("diff", "--cached", "--name-only", "-z", "--", CATALOG, "docs/progress").split("\0"))
+        if any(changed):
+            check_plan(policy, "")
+        for ref, owner in policy["members"].items():
+            filename = owner["id"] + ".json"
+            spec = f"{CATALOG}/{filename}"
+            report = "docs/progress/" + filename
+            if spec in changed or (report in changed and spec in snapshot("")):
+                data = combine_report(read_json("", report), report, read_json("", spec))
+                require(data["id"] == owner["id"] and data["branch"] == ref, f"{spec} 身份或分支不匹配")
+        return
+    if name == policy["release"]:
         return
     base = "HEAD"
     incoming = git("rev-parse", "-q", "--verify", "MERGE_HEAD", allow=(1,)).strip()
@@ -409,6 +463,7 @@ def push(policy):
         name = dest.removeprefix("refs/heads/")
         require(local == dest and (current == name or current in leads), "禁止跨分支推送")
         if name == policy["base"]:
+            check_plan(policy, sha)
             merged_changes(policy, old, sha)
         elif name == policy["release"]:
             if "review_config" in policy:
@@ -416,7 +471,10 @@ def push(policy):
                 release_check(policy, old, sha, base)
         else:
             delivery = "review_config" not in policy or bool(submission_task(sha))
-            review(policy, name, sha, delivery=delivery)
+            # A coordinated push can include a migration on develop and its
+            # descendant member syncs. Validate against that exact new base.
+            base = pending.get("refs/heads/" + policy["base"]) if current in leads else None
+            review(policy, name, sha, base=base, delivery=delivery)
 
 
 def safe_file(relative):
@@ -507,7 +565,7 @@ def install(policy_path, policy):
         require(not dest.is_symlink() and (not dest.exists() or HOOK_MARK in dest.read_text("utf8").splitlines()),
                 f"已存在其他 {hook}，未覆盖")
     managed.mkdir(parents=True, exist_ok=True)
-    for source in (HERE / "team_guard.py", HERE / "review_requests.py", policy_path):
+    for source in (HERE / "team_guard.py", HERE / "review_requests.py", HERE / "team_plan.py", policy_path):
         target = managed / ("team_policy.json" if source == policy_path else source.name)
         require(not target.is_symlink(), f"拒绝覆盖链接 {target}")
         shutil.copyfile(source, target)

@@ -50,7 +50,7 @@ flowchart LR
 
 | 技能 | 定位 | 解决什么痛点 |
 |---|---|---|
-| [`team-progress-cn`](./skills/team/team-progress-cn/SKILL.md) | **多人项目进度和提交检查** | 校验个人档案与交接单目录，拦截越界改动。Godot 项目可检查交付人提供的可玩场景，验收后按编号清理。只向负责人提醒正式提验，按版本去重，可在每天首次开工时查新 |
+| [`team-progress-cn`](./skills/team/team-progress-cn/SKILL.md) | **多人项目进度和提交检查** | 分开维护任务与个人进度，可按周安排需求、查看每人重点、跟踪变更和延期。检查越界、可玩场景与验收授权，按版本提醒正式提验，保留历史数据 |
 | [`vibe-playbook-cn`](./skills/team/vibe-playbook-cn/SKILL.md) | **零代码 Vibe Coding 保姆手册编写** | 面向不会写代码的新手/学生团队交付真实工程：产出“AI 技术蓝图 + 零代码导演手册”双文档，配齐 M0 旧包清理、两段式保底路线、逐步列出中英文 Skill 检索词、专业软件与操作示例、零代码分工与 `.gitignore` 内部指导隔离 |
 
 ---
