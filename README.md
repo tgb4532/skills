@@ -21,7 +21,7 @@ flowchart LR
 
 ---
 
-## 技能清单（共 10 个）
+## 技能清单（共 11 个）
 
 ### 一、学习与带教（`skills/learning/` · 3 个）
 
@@ -31,7 +31,7 @@ flowchart LR
 | [`tutorial-author-cn`](./skills/learning/tutorial-author-cn/SKILL.md) | **渐进实战教程与导读作者** | 遵循 Diátaxis 四象限；采用 `v0 → v1 → v2` 渐进代码、`✍️/🧪` 标记、带行号完整文件 `diff`、跨步「🔁 前情回顾」与教学伴读级注释（方法头总览 + 块级业务注释不留白），支持把开源仓库转成中文导读课 |
 | [`wait-what-cn`](./skills/learning/wait-what-cn/SKILL.md) | **去黑话降速熔断器** | 听到 AI 甩黑话或跳步听懵时一键触发：立刻退回一步，用 3～5 句大白话 + ≤ 8 行最简等价代码把眼前 1 个卡点讲透 |
 
-### 二、工程与质量（`skills/engineering/` · 7 个）
+### 二、工程与质量（`skills/engineering/` · 8 个）
 
 | 技能 | 定位 | 解决什么痛点 |
 |---|---|---|
@@ -42,6 +42,7 @@ flowchart LR
 | [`verify-before-done-cn`](./skills/engineering/verify-before-done-cn/SKILL.md) | **实证验收门禁** | 杜绝口头宣称“已修好”：强制要求静态检查（typecheck/lint/build）、行为与安全审查、Git 洁净度三层真实证据全部达标才准判通过 |
 | [`handoff-cn`](./skills/engineering/handoff-cn/SKILL.md) | **跨会话无损交接** | 跨天开发或长对话换新窗口时，基于真实 Git 状态与半成品清单生成精简交接单与一键启动词，10 秒无缝续上 |
 | [`skill-curator-cn`](./skills/engineering/skill-curator-cn/SKILL.md) | **上游寻源与精简策展员** | 动态读取 [`UPSTREAMS.md`](./UPSTREAMS.md)（可随时增删上游仓库）；对现有 Skill 不满意时去上游找灵感并先试跑，好用再经“查重合并 / 一进一出”门禁移植，防止同类 Skill 互相挤占 |
+| [`godot-scene-art-cn`](./skills/engineering/godot-scene-art-cn/SKILL.md) | **Godot 3D 场景美术与验收** | 面向 Godot 4 风格化低模 3D 场景构建：坚持可视化 `.tscn` 优先、游玩机位看图验收与防遮挡构图，附带零依赖 Python 离线低模建模/烘焙/测量/取景通用脚本 |
 
 ---
 
@@ -77,8 +78,12 @@ skills/
         │   └── SKILL.md
         ├── handoff-cn/
         │   └── SKILL.md
-        └── skill-curator-cn/
-            └── SKILL.md
+        ├── skill-curator-cn/
+        │   └── SKILL.md
+        └── godot-scene-art-cn/
+            ├── SKILL.md
+            ├── references/
+            └── scripts/
 ```
 
 ---
