@@ -32,3 +32,18 @@
 - **E（Explore）**：对照指南或开源源码搭出可运行实现。
 - **A（Analyze）**：读懂每处首次出现的语法、类型与真实报错。
 - **R（Verify & Reflect）**：跑通 `typecheck / lint / build` 和运行期实测，并在验收时回扣“为什么这样设计”，完成内化。
+
+## 四、项目实战掌握档案模板（`docs/LEARNING_LOG.md`，跨会话精准定位最近发展区）
+
+```markdown
+# 实战掌握档案
+
+## 已验证掌握（跳过基础讲解，直接按实战标准推进）
+- [x] M0-01：Node/Electron 代理环境变量诊断（`ELECTRON_GET_USE_PROXY`）
+- [x] M0-06：Preload 窄 API 白名单与 `sandbox: true` 安全隔离
+
+## 真实卡壳与待回扣点（后续遇到时先让用户判断，自然巩固）
+- [ ] `tsconfig.json` 与 `tsconfig.node.json` 多文件分工
+- [ ] React `useEffect` 异步清理防竞态
+```
+

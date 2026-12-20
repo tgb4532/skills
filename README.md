@@ -6,21 +6,40 @@
 
 ---
 
-## 技能清单
+## 协作流转全景
 
-### 一、学习与带教（`skills/learning/`）
+```mermaid
+flowchart LR
+  R["research-cn\n(选型前查官方最新文档)"] --> G["grill-me-cn\n(动手前盘问拍板设计)"]
+  G --> M["coding-mentor-cn + tutorial-author-cn\n(按需带教/导读，亲自写代码)"]
+  M <--> W["wait-what-cn\n(听懵随时退一步讲人话)"]
+  M <--> D["diagnosing-bugs-cn\n(遇报错走科学破案闭环)"]
+  M --> CR["code-review-cn\n(写完后双轴审查 Diff)"]
+  CR --> V["verify-before-done-cn\n(跑出三层证据才准完成)"]
+  V --> H["handoff-cn\n(收工或换窗口无损交接)"]
+```
+
+---
+
+## 技能清单（共 9 个）
+
+### 一、学习与带教（`skills/learning/` · 3 个）
 
 | 技能 | 定位 | 解决什么痛点 |
 |---|---|---|
-| [`coding-mentor-cn`](./skills/learning/coding-mentor-cn/SKILL.md) | **开源项目实战导师** | 不搞脱离项目的孤立刷题，而是把技能图谱、单步追问、运行期自证实验与间隔回扣融入真实项目开发与源码研读，绝不擅自代写业务代码 |
+| [`coding-mentor-cn`](./skills/learning/coding-mentor-cn/SKILL.md) | **开源项目实战导师** | 把技能图谱、跨会话掌握档案（最近发展区定位）、单步追问、运行期自证实验与间隔回扣融入真实项目开发与源码研读，绝不擅自代写业务代码 |
 | [`tutorial-author-cn`](./skills/learning/tutorial-author-cn/SKILL.md) | **渐进实战教程与导读作者** | 遵循 Diátaxis 四象限；采用 `v0 → v1 → v2` 渐进代码、`✍️/🧪` 标记、带行号完整文件 `diff`、跨步「🔁 前情回顾」与教学伴读级注释（方法头总览 + 块级业务注释不留白），支持把开源仓库转成中文导读课 |
 | [`wait-what-cn`](./skills/learning/wait-what-cn/SKILL.md) | **去黑话降速熔断器** | 听到 AI 甩黑话或跳步听懵时一键触发：立刻退回一步，用 3～5 句大白话 + ≤ 8 行最简等价代码把眼前 1 个卡点讲透 |
 
-### 二、工程与质量（`skills/engineering/`）
+### 二、工程与质量（`skills/engineering/` · 6 个）
 
 | 技能 | 定位 | 解决什么痛点 |
 |---|---|---|
-| [`verify-before-done-cn`](./skills/engineering/verify-before-done-cn/SKILL.md) | **实证验收门禁** | 杜绝 AI 口头宣称“已修好”：强制要求静态检查（typecheck/lint/build）、行为与安全审查、Git 洁净度三层真实证据全部达标才准判通过 |
+| [`research-cn`](./skills/engineering/research-cn/SKILL.md) | **带出处的权威技术调研员** | 先锁定本地真实依赖版本，优先查本地源码与官方文档，输出带原始链接且严格区分“已实测/文档声称”的选型简报，杜绝 AI 过时记忆与幻觉 API |
+| [`grill-me-cn`](./skills/engineering/grill-me-cn/SKILL.md) | **设计树盘问器** | 动手写代码前先读本地代码排除废话，沿决策树逐分支单题提问（附 Tech Lead 推荐项），全部拍板后收口成简明架构决策单（ADR），防大面积返工 |
+| [`diagnosing-bugs-cn`](./skills/engineering/diagnosing-bugs-cn/SKILL.md) | **科学排错闭环** | 杜绝盲猜乱改越改越乱：强制执行“原始证据 → 二分划界 → 竞争假设与只读验证 → 最小根因修复 → 回归防复发”五步循环 |
+| [`code-review-cn`](./skills/engineering/code-review-cn/SKILL.md) | **双轴代码审查器** | 基于真实 `git diff` 从「规格与桌面安全边界」和「TS 严谨度与资源清理」双轴审查，按 🔴必改 / 🟡建议 / 🟢亮点 分级输出 |
+| [`verify-before-done-cn`](./skills/engineering/verify-before-done-cn/SKILL.md) | **实证验收门禁** | 杜绝口头宣称“已修好”：强制要求静态检查（typecheck/lint/build）、行为与安全审查、Git 洁净度三层真实证据全部达标才准判通过 |
 | [`handoff-cn`](./skills/engineering/handoff-cn/SKILL.md) | **跨会话无损交接** | 跨天开发或长对话换新窗口时，基于真实 Git 状态与半成品清单生成精简交接单与一键启动词，10 秒无缝续上 |
 
 ---
@@ -42,6 +61,14 @@ skills/
     │   └── wait-what-cn/
     │       └── SKILL.md
     └── engineering/
+        ├── research-cn/
+        │   └── SKILL.md
+        ├── grill-me-cn/
+        │   └── SKILL.md
+        ├── diagnosing-bugs-cn/
+        │   └── SKILL.md
+        ├── code-review-cn/
+        │   └── SKILL.md
         ├── verify-before-done-cn/
         │   └── SKILL.md
         └── handoff-cn/
@@ -68,8 +95,8 @@ npx skills add tgb4532/skills
 
 ## 演进原则
 
-- **痛点驱动**：只在真实开发项目遇到反复痛点时才新增或修改 Skill，不为了凑数量写空壳规则。
-- **持续实证**：每次用完发现哪个 Skill 啰嗦或不管用，立刻精简重写并提交。
+- **痛点驱动**：每个 Skill 都服务于真实开发中的高频场景，不好用就果断删改。
+- **持续实证**：每次用完发现哪条规则啰嗦或不管用，立刻精简重写并提交。
 
 ## License
 
