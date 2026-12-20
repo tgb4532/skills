@@ -1,0 +1,26 @@
+# 上游参考技能仓库清单（UPSTREAMS）
+
+> **用途**：供 [`skill-curator-cn`](./skills/engineering/skill-curator-cn/SKILL.md) 动态读取的外部灵感源登记表。
+> **核心原则**：**只登记、不直接全量安装**，避免几十个外部 Skill 挤占注意力或与本地 Skill 冲突。只有在本仓 Skill 解决不满意、且在真实任务中**试跑确认更好**时，才按查重门禁精选移植。
+
+## 已登记上游仓库（可随时增删）
+
+| 名称 | GitHub 仓库 | 擅长领域与代表技能 | 状态 | 备注 |
+|---|---|---|---|---|
+| `mattpocock/skills` | https://github.com/mattpocock/skills | 工程流、设计盘问、排错、TDD、学习工作区（`grill-me`、`diagnosing-bugs`、`verify-before-done`、`teach`、`wait-what`） | `启用` | 工程与学习理念核心参考源 |
+| `backnotprop/pstack` | https://github.com/backnotprop/pstack | 土豆姐 `@poteto` 的 `pstack` 多 Agent 工程技能集（`/how`、`/why`、`/architect`、`/interrogate`、`unslop` 等） | `启用` | 反臃肿、硬约束与实证验收参考源 |
+| `poteto/how` | https://github.com/poteto/how | 土豆姐官方代码子系统与架构深度解析（`/how`） | `启用` | 开源代码库架构拆解参考源 |
+| `janestreet/agent_skills` | https://github.com/janestreet/agent_skills | 苏格拉底式诊断与 0～5 级掌握度图谱（`socratic-tutor`） | `启用` | 测验思维与掌握度标尺参考源 |
+
+---
+
+## 如何新增 / 管理上游仓库
+
+- **一句话让 Agent 帮你加**：直接说 *“把 `https://github.com/<owner>/<repo>` 加进我的上游 skills 清单”*，`skill-curator-cn` 会先核验仓库是否包含可用 Skill，再自动补进上表并提交推送。
+- **手动编辑**：直接在上表追加一行即可；暂时不想检索某个源时，把「状态」列改为 `停用`。
+- **移植溯源记录**（每次从上游吸收精华后自动记一条，防重复移植）：
+
+| 日期 | 吸收来源 | 落盘方式 | 目标本地技能 | 吸收的核心点 |
+|---|---|---|---|---|
+| 2026-12-03 | `janestreet/agent_skills` | 融合 | `coding-mentor-cn` | 0～5 级技能图谱与掌握度标尺 |
+| 2026-12-20 | `mattpocock/skills` | 精选移植 & 融合 | `wait-what-cn` / `grill-me-cn` / `diagnosing-bugs-cn` / `code-review-cn` / `verify-before-done-cn` / `handoff-cn` / `research-cn` / `coding-mentor-cn` | 工程流闭环、去黑话熔断器、`teach` 掌握档案 |
