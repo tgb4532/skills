@@ -87,7 +87,8 @@ skills/
     │   ├── handoff-cn/
     │   │   └── SKILL.md
     │   ├── skill-curator-cn/
-    │   │   └── SKILL.md
+    │   │   ├── SKILL.md
+    │   │   └── scripts/skill_usage_stats.py
     │   └── godot-scene-art-cn/
     │       ├── SKILL.md
     │       ├── references/
