@@ -1,37 +1,51 @@
-# My AI Teacher — 面向开源项目学习与开发的中文双技能套件
+# tgb4532 / skills — 个人中文 AI Agent 技能总仓库
 
-一套面向 AI 编程助手（支持 Antigravity、Claude Code、Cursor、GitHub Copilot 等兼容 `SKILL.md` 规范的 Agent）的中文**开源项目学习与实战带教双技能套件**。
+一套面向 AI 编程助手（支持 Antigravity、Claude Code、Cursor、GitHub Copilot 等兼容 `SKILL.md` 规范的 Agent）的个人中文工程与学习技能库。
 
-**核心设计哲学**：不搞脱离项目的孤立刷题测验，而是把“摸底诊断、苏格拉底追问、0～5 级掌握度图谱、间隔回扣”的测验思想，**直接融入读开源源码、写项目代码、排错调试和阶段验收的真实开发流中**。
+设计灵感源自 [`mattpocock/skills`](https://github.com/mattpocock/skills)（*Skills for Real Engineers*）、Jane Street `socratic-tutor`、GitHub `mentoring-juniors` 与 Diátaxis 文档框架：**每个 Skill 都来自真实项目开发中的痛点，按需组合、随项目成长持续迭代。**
 
 ---
 
-## 包含技能
+## 技能清单
 
-| 技能目录 | 定位 | 核心能力 |
+### 一、学习与带教（`skills/learning/`）
+
+| 技能 | 定位 | 解决什么痛点 |
 |---|---|---|
-| [`skills/coding-mentor-cn`](./skills/coding-mentor-cn/SKILL.md) | **开源项目实战导师** | 用测验思想指导真实开发与读源码：按项目拆解 0～5 级工程技能图谱、任务包内嵌运行期自证点、4 级渐进排错引导、真实编译/测试验收 + 嵌入式复盘回扣，绝不擅自代写业务代码 |
-| [`skills/tutorial-author-cn`](./skills/tutorial-author-cn/SKILL.md) | **实战教程与代码库导读作者** | 遵循 **Diátaxis 四象限**；采用 **`v0 → v1 → v2` 渐进生长代码**、**单块单概念配短例**、**`✍️/🧪` 标记 + 带行号完整 `diff`**、**跨步「🔁 前情回顾」**；支持将任意开源仓库转成中文导读课（架构图 + 文件地图 + 源码精读 + 项目实战追踪任务） |
+| [`coding-mentor-cn`](./skills/learning/coding-mentor-cn/SKILL.md) | **开源项目实战导师** | 不搞脱离项目的孤立刷题，而是把技能图谱、单步追问、运行期自证实验与间隔回扣融入真实项目开发与源码研读，绝不擅自代写业务代码 |
+| [`tutorial-author-cn`](./skills/learning/tutorial-author-cn/SKILL.md) | **渐进实战教程与导读作者** | 遵循 Diátaxis 四象限；采用 `v0 → v1 → v2` 渐进代码、`✍️/🧪` 标记、带行号完整文件 `diff`、跨步「🔁 前情回顾」与教学伴读级注释（方法头总览 + 块级业务注释不留白），支持把开源仓库转成中文导读课 |
+| [`wait-what-cn`](./skills/learning/wait-what-cn/SKILL.md) | **去黑话降速熔断器** | 听到 AI 甩黑话或跳步听懵时一键触发：立刻退回一步，用 3～5 句大白话 + ≤ 8 行最简等价代码把眼前 1 个卡点讲透 |
 
-两者组成闭环：需要补前置体系或快速吃透一个开源项目时，由 `tutorial-author-cn` 产出结构化教程/导读；进入动手改造与开发后，由 `coding-mentor-cn` 用测验思维带你边写、边排错、边把知识内化为工程能力。
+### 二、工程与质量（`skills/engineering/`）
+
+| 技能 | 定位 | 解决什么痛点 |
+|---|---|---|
+| [`verify-before-done-cn`](./skills/engineering/verify-before-done-cn/SKILL.md) | **实证验收门禁** | 杜绝 AI 口头宣称“已修好”：强制要求静态检查（typecheck/lint/build）、行为与安全审查、Git 洁净度三层真实证据全部达标才准判通过 |
+| [`handoff-cn`](./skills/engineering/handoff-cn/SKILL.md) | **跨会话无损交接** | 跨天开发或长对话换新窗口时，基于真实 Git 状态与半成品清单生成精简交接单与一键启动词，10 秒无缝续上 |
 
 ---
 
 ## 目录结构
 
 ```text
-my_ai_teacher/
+skills/
 ├── README.md
 ├── LICENSE
 └── skills/
-    ├── coding-mentor-cn/
-    │   ├── SKILL.md
-    │   └── references/
-    │       └── rubric-and-templates.md
-    └── tutorial-author-cn/
-        ├── SKILL.md
-        └── references/
-            └── diataxis-and-templates.md
+    ├── learning/
+    │   ├── coding-mentor-cn/
+    │   │   ├── SKILL.md
+    │   │   └── references/rubric-and-templates.md
+    │   ├── tutorial-author-cn/
+    │   │   ├── SKILL.md
+    │   │   └── references/diataxis-and-templates.md
+    │   └── wait-what-cn/
+    │       └── SKILL.md
+    └── engineering/
+        ├── verify-before-done-cn/
+        │   └── SKILL.md
+        └── handoff-cn/
+            └── SKILL.md
 ```
 
 ---
@@ -41,26 +55,21 @@ my_ai_teacher/
 ### 方式一：使用 `skills` CLI 一键安装（推荐）
 
 ```bash
-npx skills add tgb4532/my_ai_teacher
+npx skills add tgb4532/skills
 ```
 
-### 方式二：手动复制到本地 Agent 技能目录
+### 方式二：手动复制到本地 Agent 全局技能目录
 
-克隆本仓库后，将 `skills/` 下的两个文件夹复制到你所用工具的技能目录：
-
-- **Antigravity / 通用 `.agents` 规范**：`~/.agents/skills/`（Windows：`%USERPROFILE%\.agents\skills\`）或项目根目录 `.agents/skills/`
-- **Claude Code**：`~/.claude/skills/` 或项目根目录 `.claude/skills/`
-
----
-
-## 使用示例
-
-- **研读开源项目**：`用 tutorial-author-cn 把这个开源仓库做成一份中文导读课，带数据流图和改动追踪任务`
-- **为做项目补技术底座**：`用 tutorial-author-cn 写一份面向本项目的 TypeScript 零基础实战教程`
-- **边开发边学（测验思想驱动）**：`作为我的技术导师带我开发下一个模块，不要替我写代码，用问题和运行验证帮我真正吃透`
-- **卡壳排错引导**：`我写到这里报错了，先帮我定位原因并一步步引导我修好`
+克隆仓库后，将 `skills/learning/` 和 `skills/engineering/` 下的各个技能文件夹复制到：
+- **Antigravity / 通用 `.agents` 规范**：`~/.agents/skills/`（Windows：`%USERPROFILE%\.agents\skills\`）
+- **Claude Code**：`~/.claude/skills/`
 
 ---
+
+## 演进原则
+
+- **痛点驱动**：只在真实开发项目遇到反复痛点时才新增或修改 Skill，不为了凑数量写空壳规则。
+- **持续实证**：每次用完发现哪个 Skill 啰嗦或不管用，立刻精简重写并提交。
 
 ## License
 
