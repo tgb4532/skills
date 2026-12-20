@@ -16,7 +16,7 @@
 
 ## 如何新增 / 管理上游仓库
 
-- **一句话让 Agent 帮你加**：直接说 *“把 `https://github.com/<owner>/<repo>` 加进我的上游 skills 清单”*，`skill-curator-cn` 会先核验仓库是否包含可用 Skill，再自动补进上表并提交推送。
+- **一句话让 Agent 帮你加**：直接说 *“把 `https://github.com/<owner>/<repo>` 加进我的上游 skills 清单”*，`skill-curator-cn` 会先核验仓库是否包含可用 Skill，再更新上表。发布按本次授权执行。
 - **手动编辑**：直接在上表追加一行即可；暂时不想检索某个源时，把「状态」列改为 `停用`。
 - **移植溯源记录**（每次从上游吸收精华后自动记一条，防重复移植）：
 
@@ -28,3 +28,4 @@
 | 2026-12-20 | 实战项目自研（已检视全部 4 个上游仓确认无多人分支进度看板类技能） | 独立分类新增（`skills/team/`） | `team-progress-cn` | 一人一档 JSON 零合并冲突、证据/阻塞必填校验、Git 分支合入检测、主动提验、每天首次开工查新与本机去重 |
 | 2026-12-20 | 实战项目自研（已检视全部 4 个上游仓确认无零代码 Vibe Coding 保姆手册类技能） | 独立分类新增（`skills/team/`） | `vibe-playbook-cn` | 双文档分离（AI 技术蓝图 + 零代码导演手册）、两段式保底先行、按任务检索 Skill、选择专业软件并实操验证、Git 存盘/后悔药与 `.gitignore` 内部指导文档隔离 |
 | 2026-12-20 | `backnotprop/pstack` (`technical-writing`) & `mattpocock/skills` (`perfect-docs`) | 路径 A 合并升级 | `tutorial-author-cn` | 零前向引用学习顺序、禁虚词写具体后果、每版可见结果，以及升级 `diff` 上方「📍 本版改了哪里」逐处改动清单 |
+| 2026-12-21 | 本地使用复盘 | 精简现有能力 | `verify-before-done-cn`、`tutorial-author-cn`、`team-progress-cn`、`skill-curator-cn` | 审查和带教改为按需参考，团队入口拆分细则，通俗表达进入常驻规则。保留兼容性检查，停止使用频率采集。 |

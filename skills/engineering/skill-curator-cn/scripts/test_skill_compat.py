@@ -1,5 +1,6 @@
 """Offline CLI tests for per-client, first-run and incremental compatibility checks."""
 
+import hashlib
 import json
 import os
 import subprocess
@@ -18,6 +19,9 @@ class CompatibilityTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.home = Path(temp.name).resolve()
         self.root = self.home / "测试 技能库"
+        # The preflight must work when installed without any usage tracker.
+        self.script = self.home / SCRIPT.name
+        self.script.write_bytes(SCRIPT.read_bytes())
         self.env = {
             key: value
             for key, value in os.environ.items()
@@ -46,24 +50,24 @@ class CompatibilityTest(unittest.TestCase):
         )
         return folder
 
-    def check(self, *, client="codex", roots=(), full=False, fail=False):
+    def check(self, *, client="codex", roots=None, full=False, fail=False, cwd=None):
         args = [
             sys.executable,
             "-B",
             "-X",
             "utf8",
-            str(SCRIPT),
+            str(self.script),
             "--client",
             client,
             "--json",
         ]
-        for root in roots or (self.root,):
+        for root in (self.root,) if roots is None else roots:
             args.extend(["--root", str(root)])
         if full:
             args.append("--full")
         result = subprocess.run(
             args,
-            cwd=self.home,
+            cwd=cwd or self.home,
             env=self.env,
             timeout=20,
             check=False,
@@ -79,6 +83,51 @@ class CompatibilityTest(unittest.TestCase):
             self.assertIsInstance(data[field], list)
         self.assertEqual(bool(data["errors"]), fail, details)
         return data
+
+    def test_prior_receipts_survive_tracker_removal(self):
+        folder = self.install("kept-cn")
+        def old_digest(*parts):
+            raw = json.dumps(parts, ensure_ascii=False, separators=(",", ":"))
+            return hashlib.sha256(raw.encode()).hexdigest()[:32]
+
+        private = self.home / ".gemini/config/local-stats"
+        private.mkdir(parents=True)
+        cache = private / f"compat-{old_digest('codex')}.json"
+        key = old_digest("codex", os.path.normcase(str(folder.resolve())), "kept-cn")
+        cache.write_text(json.dumps({"version": 1, "passed": [key]}), encoding="utf8")
+        history = private / "skill-usage.jsonl"
+        history.write_bytes(b"existing history")
+        self.assertEqual(self.check(client="Codex")["skipped"], ["kept-cn"])
+        self.assertEqual(history.read_bytes(), b"existing history")
+        self.assertFalse((private / "skill-usage.html").exists())
+
+    def test_default_discovery_skips_archived_and_rechecks_new_locations(self):
+        project = self.home / "repo"
+        nested = project / "src"
+        nested.mkdir(parents=True)
+        (project / ".git").mkdir()
+        folder = self.install("move-cn", root=self.home / ".agents/skills")
+        self.install("local-cn", root=project / ".agents/skills")
+        self.install("plugin-cn", root=self.home / ".codex/plugins/cache/source/package/1/skills")
+        self.assertCountEqual(
+            self.check(roots=(), cwd=nested)["checked"], ["move-cn", "local-cn", "plugin-cn"]
+        )
+        folder.rename(self.home / "archive")
+        report = self.check(roots=(), cwd=nested)
+        self.assertEqual(report["checked"], [])
+        self.assertCountEqual(report["skipped"], ["local-cn", "plugin-cn"])
+        self.install("move-cn", root=project / ".agents/skills")
+        self.assertEqual(self.check(roots=(), cwd=nested)["checked"], ["move-cn"])
+        self.assertEqual(self.check(roots=(), cwd=nested, client="antigravity")["checked"],
+                         ["local-cn", "move-cn"])
+        self.assertEqual(list((project / ".git").iterdir()), [])
+
+    def test_refuses_a_repository_inside_cache_directory(self):
+        private = self.home / ".gemini/config/local-stats"
+        (private / ".git").mkdir(parents=True)
+        self.install("sample-cn")
+        self.assertIn("Git", self.check(fail=True)["errors"][0])
+        self.assertEqual(list(private.glob("compat-*")), [])
 
     def test_first_run_all_then_only_new_even_after_edits(self):
         self.install("alpha-cn")

@@ -1,10 +1,6 @@
 ---
 name: godot-scene-art-cn
-description: >-
-  Godot 4 3D 风格化低模场景建模、可视化组装与看图验收技能。
-  当用户在 Godot 3D 项目中新建、重搭、优化、换装或验收 3D 场景、地形、建筑、道具、光照与前景遮挡，
-  或使用 Python 离线低模建模 + Godot 网格烘焙 + 实机取景回归时激活。
-  坚持“可视化 .tscn 优先、游玩机位看图验收、先轮廓后细节、禁止 _ready() 硬拼静态白模”。
+description: 制作或验收 Godot 3D 低模场景、离线建模、烘焙和实际镜头。项目有专用场景技能时优先用专用版。
 ---
 
 # Godot 3D 场景美术与看图验收（Godot Scene Art CN）

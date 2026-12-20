@@ -5,17 +5,22 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
+import hashlib
 import json
 import os
 import re
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 from urllib.parse import unquote
 
-from skill_usage_stats import atomic, exclusive, private_path
-from usage_sources import CLAUDE, CODEX, HOME, LOCAL, digest, plugin_roots, project
-
+# Keep the existing cache location and key format across upgrades.
+HOME = Path.home()
+LOCAL = HOME / ".gemini/config/local-stats"
+CODEX = Path(os.environ.get("CODEX_HOME") or HOME / ".codex").expanduser()
+CLAUDE = Path(os.environ.get("CLAUDE_CONFIG_DIR") or HOME / ".claude").expanduser()
 ROOTS = {
     "codex": [HOME / ".agents/skills", CODEX / "skills", CODEX / "skills/.system"],
     "antigravity": [
@@ -35,6 +40,62 @@ PROJECT_DIRS = {
 FIELDS = re.compile(
     r"^([a-zA-Z][\w-]*):[ \t]*([^\n]*(?:\n[ \t]+[^\n]*)*)", re.MULTILINE
 )
+
+
+def digest(*parts):
+    payload = json.dumps(parts, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(payload.encode()).hexdigest()[:32]
+
+
+def private_path(path):
+    """Compatibility receipts must stay private, even in a linked home directory."""
+    if path.is_symlink() or (path.is_file() and path.stat().st_nlink > 1):
+        raise ValueError("兼容性记录不支持文件链接")
+    path = path.resolve()
+    if any(
+        d.name.lower() == ".git"
+        or (d / ".git").exists()
+        or ((d / "HEAD").is_file() and (d / "objects").is_dir())
+        for d in path.parents
+    ):
+        raise ValueError("兼容性记录不能位于 Git 仓库内")
+    return path
+
+
+@contextlib.contextmanager
+def exclusive(path):
+    """Serialize read-modify-write for the same client on this machine."""
+    target = private_path(path.with_suffix(".lock"))
+    target.parent.mkdir(exist_ok=True, parents=True, mode=0o700)
+    with target.open("a+b") as f:
+        if os.name == "nt":
+            import msvcrt
+
+            if not f.tell():
+                f.write(b"0")
+                f.flush()
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        yield
+
+
+def atomic(path, content):
+    path = private_path(path)
+    tmp = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            "w", dir=path.parent, encoding="utf8", delete=False
+        ) as f:
+            tmp = Path(f.name)
+            f.write(content)
+        os.replace(tmp, path)
+    finally:
+        if tmp:
+            tmp.unlink(missing_ok=True)
 
 
 def field(raw):
@@ -91,8 +152,11 @@ def inspect_skill(folder):
 
 def default_roots(client):
     roots = list(ROOTS.get(client, [HOME / ".agents/skills"]))
-    roots.extend(plugin_roots(client))
-    root = project(Path.cwd())[2] or Path.cwd()
+    base = {"codex": CODEX, "claude": CLAUDE}.get(client)
+    if base is not None:
+        roots.extend(sorted((base / "plugins/cache").glob("*/*/*/skills")))
+    cwd = Path.cwd().resolve()
+    root = next((p for p in (cwd, *cwd.parents) if (p / ".git").exists()), cwd)
     roots.extend([root / ".agents/skills", root / PROJECT_DIRS.get(client, ".skills")])
     if client == "antigravity":
         roots.append(root / ".gemini/skills")
