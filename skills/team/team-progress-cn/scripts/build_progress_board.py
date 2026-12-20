@@ -1,454 +1,619 @@
 #!/usr/bin/env python3
-"""
-《失控的 Py 宇宙》统一团队进度看板生成器（零第三方依赖）
-
-用法：
-    python tools/build_progress_board.py
-
-数据源（防冲突一人一档，每人只改自己的 JSON）：
-    docs/progress/lead.json
-    docs/progress/member1.json
-    docs/progress/member2.json
-    docs/progress/member3.json
-    docs/progress/member4.json
-    docs/progress/story_scenes.json
-
-自动输出：
-    PROGRESS.md                   # 仓库根目录总看板（Gitee/GitHub 打开即看）
-    docs/progress/dashboard.html  # 离线单文件可视化看板（双击浏览器筛选查看）
-"""
+"""Validate per-member progress, compare Git refs and generate the offline board."""
 
 from __future__ import annotations
 
+import argparse
+import collections
 import datetime as dt
 import html
 import json
-import pathlib
+import os
+import re
 import subprocess
 import sys
-from typing import Any
+import tempfile
+from pathlib import Path
 
-REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
-PROGRESS_DIR = REPO_ROOT / "docs" / "progress"
-OUT_MD = REPO_ROOT / "PROGRESS.md"
-OUT_HTML = PROGRESS_DIR / "dashboard.html"
-
-MEMBER_FILES = ["lead.json", "member1.json", "member2.json", "member3.json", "member4.json"]
-VALID_STATUSES = ("done", "in_review", "in_progress", "blocked", "todo")
-
-STATUS_META = {
-    "done": {"icon": "✅", "label": "已验收", "color": "#16a34a", "bg": "#dcfce7"},
-    "in_review": {"icon": "🔍", "label": "待复验", "color": "#2563eb", "bg": "#dbeafe"},
-    "in_progress": {"icon": "🔨", "label": "开发中", "color": "#d97706", "bg": "#fef3c7"},
-    "blocked": {"icon": "🚧", "label": "阻塞中", "color": "#dc2626", "bg": "#fee2e2"},
-    "todo": {"icon": "⬜", "label": "未开始", "color": "#64748b", "bg": "#f1f5f9"},
+STATUS = {
+    "done": ("已验收", "✅", "#15803d", "#dcfce7"),
+    "in_review": ("待复验", "🔍", "#2563eb", "#dbeafe"),
+    "in_progress": ("开发中", "🔨", "#b45309", "#fef3c7"),
+    "blocked": ("阻塞中", "🚧", "#be123c", "#ffe4e6"),
+    "todo": ("未开始", "⬜", "#475569", "#f1f5f9"),
 }
+META = {
+    k: dict(zip(("label", "icon", "color", "bg"), v, strict=True))
+    for k, v in STATUS.items()
+}
+FOLDER = "docs/progress"
+CONFIG = "board.json"
+SCENES = "story_scenes.json"
 
 
-def run_git(*args: str) -> str:
+def text(value):
+    return isinstance(value, str) and bool(value.strip())
+
+
+def require(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def parse(blob, name):
+    try:
+        obj = json.loads(blob.decode("utf-8-sig"))
+    except (ValueError, UnicodeError) as exc:
+        raise ValueError(f"{name} 读取失败，{exc}") from exc
+    require(isinstance(obj, dict), f"{name} 顶层须为 JSON 对象")
+    return obj
+
+
+def fields(obj, keys, where):
+    for key in keys:
+        require(text(obj.get(key)), f"{where} 缺少非空文本 {key}")
+
+
+def validate(data, name, is_scene=False):
+    key = "scenes" if is_scene else "tasks"
+    if not is_scene:
+        fields(data, ["id", "name", "branch"], name)
+        if "updated_at" in data:
+            try:
+                if (
+                    dt.date.fromisoformat(data["updated_at"]).isoformat()
+                    != data["updated_at"]
+                ):
+                    raise ValueError
+            except (ValueError, TypeError) as exc:
+                raise ValueError(f"{name} updated_at 须为有效日期 YYYY-MM-DD") from exc
+        for k in ("next_focus", "role", "exclusive_dir"):
+            require(isinstance(data.get(k, ""), str), f"{name} {k} 须为文本")
+    items = data.get(key)
+    require(isinstance(items, list), f"{name} 缺少数组 {key}")
+    seen = set()
+    for n, item in enumerate(items, 1):
+        loc = f"{name} {key} 第 {n} 项"
+        require(isinstance(item, dict), f"{loc} 须为对象")
+        fields(item, ["id"], loc)
+        loc = f"{name} {item['id']}"
+        require(item["id"] not in seen, f"{loc} 编号重复")
+        seen.add(item["id"])
+        fields(item, ["name", "act", "owners"] if is_scene else ["title"], loc)
+        status = item.get("status")
+        require(text(status) and status in STATUS, f"{loc} 非法状态 status={status!r}")
+        for k in ("note", "evidence", "blocked_by", "milestone", "priority"):
+            require(isinstance(item.get(k, ""), str), f"{loc} {k} 须为文本")
+
+        # Legacy scene sheets store acceptance or dependency details in note.
+        for state, field in (("done", "evidence"), ("blocked", "blocked_by")):
+            if status == state and not text(item.get(field)):
+                require(
+                    is_scene and text(item.get("note")), f"{loc} {status} 必填 {field}"
+                )
+    return items
+
+
+def git(root, *args):
+    """A failed query is unknown, never evidence for a zero count."""
     try:
         res = subprocess.run(
-            ["git", "-C", str(REPO_ROOT), *args],
+            ["git", "-C", str(root), *args],
             capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=10,
+            timeout=12,
             check=False,
         )
-        return res.stdout.strip() if res.returncode == 0 else ""
-    except Exception:
-        return ""
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return res.stdout if res.returncode == 0 else None
 
 
-def get_branch_git_info(branch: str) -> dict[str, Any]:
-    ref = f"origin/{branch}" if run_git("rev-parse", "--verify", f"origin/{branch}") else branch
-    line = run_git("log", "-1", "--format=%h|%ad|%s", "--date=short", ref)
-    if not line:
-        return {"ref": ref, "hash": "-", "date": "-", "subject": "未找到分支", "unmerged": 0}
-    parts = line.split("|", 2)
-    commit_hash = parts[0] if len(parts) > 0 else "-"
-    commit_date = parts[1] if len(parts) > 1 else "-"
-    subject = parts[2] if len(parts) > 2 else ""
-    unmerged = 0
-    if branch not in ("develop", "main"):
-        cnt = run_git("rev-list", "--count", f"develop..{ref}")
-        unmerged = int(cnt) if cnt.isdigit() else 0
-    return {
+def query(root, *args):
+    b = git(root, *args)
+    return b.decode("utf-8", "replace").strip() if b is not None else ""
+
+
+def resolve(root, branch, remote):
+    # Resolve only branch heads, then use immutable object IDs for the entire read.
+    for ref, label in [
+        (f"refs/remotes/{remote}/{branch}", f"{remote}/{branch}"),
+        (f"refs/heads/{branch}", branch),
+    ]:
+        sha = query(
+            root, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}"
+        )
+        if sha:
+            return label, sha
+    return branch, ""
+
+
+def report_changes(root, filename, member, head, base):
+    """Compare only the owner's file from the common ancestor, never the whole branch."""
+    ancestor = query(root, "merge-base", head, base)
+    require(ancestor, "无共同提交，未比较自报")
+    path = f"{FOLDER}/{filename}"
+    before = git(root, "show", f"{ancestor}:{path}")
+    after = git(root, "show", f"{head}:{path}")
+    if before is None and after is None:
+        require(
+            not query(root, "ls-tree", "--name-only", head, path),
+            f"{filename} 读取失败",
+        )
+        return []
+    if before == after:
+        return []
+    require(after is not None, f"{filename} 在分支中已移除或读取失败")
+    original = parse(before, filename) if before is not None else {"tasks": []}
+    recent = parse(after, filename)
+    validate(recent, filename)
+    require(
+        recent["id"] == member["id"] and recent["branch"] == member["branch"],
+        f"{filename} 成员或分支字段不符",
+    )
+    if before is not None:
+        validate(original, filename)
+    old = {item["id"]: item for item in original["tasks"]}
+    new = {item["id"]: item for item in recent["tasks"]}
+    current = {item["id"]: item for item in member["tasks"]}
+    changes = []
+    # The branch may have moved on since the owner last edited this report.
+    report_sha = query(root, "log", "-1", "--format=%H", head, "--", path)
+
+    def add(code, title, kind, detail):
+        changes.append(
+            {
+                "id": code,
+                "title": title,
+                "kind": kind,
+                "detail": detail,
+                "owner": member["name"],
+                "branch": member["branch"],
+                "hash": report_sha[:7] or "—",
+            }
+        )
+
+    for code in dict.fromkeys([*new, *old]):
+        was, now = old.get(code), new.get(code)
+        if was == now or current.get(code) == now:
+            continue
+        if now is None:
+            add(code, was["title"], "移除", "分支已移除，基线记录仍保留")
+            continue
+        desc = "自报完成" if now["status"] == "done" else STATUS[now["status"]][0]
+        if was and was["status"] != now["status"]:
+            desc = STATUS[was["status"]][0] + " → " + desc
+        detail = " · ".join(
+            filter(None, (desc, now.get("blocked_by"), now.get("evidence")))
+        )
+        add(code, now["title"], "更新" if was else "新增", detail)
+    focus = recent.get("next_focus")
+    if focus and focus not in (original.get("next_focus"), member.get("next_focus")):
+        add(recent["id"], "下一步", "下一步", focus)
+    return changes
+
+
+def inspect_branch(root, name, member, data, base_sha, remote, shallow):
+    branch = member["branch"]
+    is_base = branch == data["base"]
+    ref, head = (
+        (data["base_ref"], base_sha) if is_base else resolve(root, branch, remote)
+    )
+    info = {
         "ref": ref,
-        "hash": commit_hash,
-        "date": commit_date,
-        "subject": subject,
-        "unmerged": unmerged,
+        "hash": head[:7] or "—",
+        "date": "—",
+        "subject": "",
+        "behind": None,
+        "unmerged": None,
+        "note": "",
+        "label": "未知",
+    }
+    member["_git"] = info
+    if not head:
+        info["note"] = "找不到分支或 Git 不可用"
+        return
+    log = query(root, "log", "-1", "--format=%as|%s", head)
+    info["date"], _, info["subject"] = log.partition("|")
+    if is_base:
+        info.update(label="集成基线", unmerged=0, behind=0)
+        return
+    if not base_sha or shallow:
+        info["note"] = "缺少集成基线或 Git 历史不完整"
+        return
+    counts = query(
+        root, "rev-list", "--left-right", "--count", f"{base_sha}...{head}"
+    ).split()
+    if len(counts) != 2 or not all(n.isdigit() for n in counts):
+        info["note"] = "无法统计提交差异"
+        return
+    behind, ahead = map(int, counts)
+    badges = []
+    if ahead:
+        badges.append(f"待合入 {ahead}")
+    if behind:
+        badges.append(f"落后 {behind}")
+    info.update(unmerged=ahead, behind=behind, label=" · ".join(badges) or "已同步")
+    if ref == branch:
+        info["note"] = "仅有本地分支"
+    if ahead:
+        try:
+            data["changes"].extend(report_changes(root, name, member, head, base_sha))
+        except ValueError as exc:
+            info["note"] = f"自报未计入，{exc}"
+
+
+def load_board(root, args):
+    folder = root / FOLDER
+    config = {}
+    if (folder / CONFIG).is_file() and not (args.integrated and args.base_ref):
+        config = parse((folder / CONFIG).read_bytes(), CONFIG)
+    base, remote = config.get("base", "develop"), config.get("remote", "origin")
+    require(text(base) and text(remote), "board.json base 与 remote 须为非空文本")
+    base_ref, base_sha = resolve(root, base, remote)
+    if args.base_ref:
+        base_ref = args.base_ref
+        base_sha = query(
+            root, "rev-parse", "--verify", "--end-of-options", base_ref + "^{commit}"
+        )
+        require(base_sha, f"无法读取基线 {base_ref}")
+    if args.integrated:
+        require(base_sha, f"无法读取集成分支 {base}")
+        files = query(
+            root,
+            "-c",
+            "core.quotepath=false",
+            "ls-tree",
+            "--name-only",
+            base_sha,
+            f"{FOLDER}/",
+        )
+        names = sorted(Path(p).name for p in files.splitlines() if p.endswith(".json"))
+        # Never apply an uncommitted roster to an integrated snapshot.
+        config = {}
+        if CONFIG in names:
+            raw = git(root, "show", f"{base_sha}:{FOLDER}/{CONFIG}")
+            require(raw is not None, f"基线无法读取 {CONFIG}")
+            config = parse(raw, CONFIG)
+        base, remote = config.get("base", base), config.get("remote", remote)
+    else:
+        names = sorted(p.name for p in folder.glob("*.json"))
+    release = config.get("release", "main")
+    title = config.get("title", root.name)
+    scene_priority = config.get("scene_priority", "—")
+    require(
+        all(text(k) for k in (base, remote, release, title, scene_priority)),
+        "board.json 项目名、分支名与场次优先级须为非空文本",
+    )
+    expected = config.get("scene_count")
+    require(
+        expected is None or (type(expected) is int and expected >= 0),
+        "board.json scene_count 须为非负整数",
+    )
+    release_ref, release_sha = resolve(root, release, remote)
+    detected = [n for n in names if n not in (CONFIG, SCENES)]
+    roster = config.get("members", detected)
+    require(isinstance(roster, list) and roster, f"{FOLDER} 未发现成员档案")
+    require(
+        all(text(n) and Path(n).name == n and n.endswith(".json") for n in roster),
+        "board.json members 须为 JSON 文件名数组",
+    )
+    require(len(set(roster)) == len(roster), "board.json members 成员档案重复")
+    missing = sorted(set(roster) - set(detected))
+    require(not missing, "缺少成员档案 " + ", ".join(missing))
+    extra = sorted(set(detected) - set(roster))
+    require(not extra, "请在 board.json 登记新成员 " + ", ".join(extra))
+    require(SCENES in names or not config.get("scene_count"), f"缺少 {SCENES}")
+
+    def read(name):
+        if args.integrated:
+            blob = git(root, "show", f"{base_sha}:{FOLDER}/{name}")
+            require(blob is not None, f"基线无法读取 {name}")
+            return parse(blob, name)
+        local = (folder / name).read_bytes()
+        return parse(local, name)
+
+    data = {
+        "title": title,
+        "base": base,
+        "base_ref": base_ref,
+        "base_hash": base_sha[:7] or "—",
+        "release_ref": release_ref,
+        "release_hash": release_sha[:7] or "—",
+        "generated_at": dt.datetime.now().astimezone().strftime("%Y-%m-%d %H:%M %z"),
+        "members": [],
+        "scenes": [],
+        "blockers": [],
+        "changes": [],
+        "status_meta": META,
+    }
+    ids = {}
+    shallow = query(root, "rev-parse", "--is-shallow-repository") == "true"
+    for name in roster:
+        m = read(name)
+        tasks = validate(m, name)
+        for code in [m["id"], *(t["id"] for t in tasks)]:
+            require(code not in ids, f"{name} 编号 {code} 与 {ids.get(code)} 重复")
+            ids[code] = name
+        inspect_branch(root, name, m, data, base_sha, remote, shallow)
+        data["members"].append(m)
+        for t in tasks:
+            if t["status"] == "blocked":
+                data["blockers"].append(
+                    {
+                        "id": t["id"],
+                        "owner": m["name"],
+                        "title": t["title"],
+                        "priority": t.get("priority", "—"),
+                        "why": t["blocked_by"],
+                        "kind": "task",
+                    }
+                )
+    if SCENES in names:
+        sheet = read(SCENES)
+        data["scenes"] = validate(sheet, SCENES, True)
+        require(
+            expected is None or expected == len(data["scenes"]),
+            f"{SCENES} 应包含 {expected} 场",
+        )
+        for s in data["scenes"]:
+            s.setdefault("priority", scene_priority)
+            require(
+                s["id"] not in ids,
+                f"{SCENES} 编号 {s['id']} 与 {ids.get(s['id'])} 重复",
+            )
+            if s["status"] == "blocked":
+                data["blockers"].append(
+                    {
+                        "id": s["id"],
+                        "owner": s["owners"],
+                        "title": s["name"],
+                        "priority": s["priority"],
+                        "why": s.get("blocked_by") or s["note"],
+                        "kind": "scene",
+                    }
+                )
+    data["blockers"].sort(key=lambda b: (b["priority"], b["id"]))
+    data["source"] = (
+        f"集成快照 · {base_ref}" if args.integrated else "工作区预览 · 未确认集成"
+    )
+    data["tasks"] = counts([t for m in data["members"] for t in m["tasks"]])
+    data["acceptance"] = counts(data["scenes"])
+    return data
+
+
+def counts(items):
+    c = collections.Counter(t["status"] for t in items)
+    return {k: c[k] for k in STATUS} | {
+        "total": len(items),
+        "pct": round(100 * c["done"] / len(items), 1) if items else 0.0,
     }
 
 
-def make_bar(pct: float, width: int = 16) -> str:
-    filled = round(pct / 100.0 * width)
-    return "█" * filled + "░" * (width - filled)
+def cell(value):
+    value = html.escape(str(value), quote=False).replace("|", "&#124;")
+    return (
+        re.sub(r"([\\*_\[\]~\x60])", r"\\\1", value)
+        .replace("\r", "")
+        .replace("\n", "<br>")
+    )
 
 
-def load_data() -> tuple[list[dict[str, Any]], dict[str, Any], list[str]]:
-    warnings: list[str] = []
-    members: list[dict[str, Any]] = []
-    for fname in MEMBER_FILES:
-        path = PROGRESS_DIR / fname
-        if not path.exists():
-            warnings.append(f"缺少进度文件: docs/progress/{fname}")
-            continue
-        data = json.loads(path.read_text(encoding="utf-8"))
-        for task in data.get("tasks", []):
-            st = task.get("status", "todo")
-            if st not in VALID_STATUSES:
-                warnings.append(f"{fname} -> {task.get('id')}: 非法状态 '{st}'")
-            if st == "done" and not str(task.get("evidence", "")).strip():
-                warnings.append(f"{fname} -> {task.get('id')}: 标为 done 但缺少验收证据 evidence")
-            if st == "blocked" and not str(task.get("blocked_by", "")).strip():
-                warnings.append(f"{fname} -> {task.get('id')}: 标为 blocked 但未填写 blocked_by")
-        data["_git"] = get_branch_git_info(data.get("branch", "develop"))
-        members.append(data)
-
-    scenes_path = PROGRESS_DIR / "story_scenes.json"
-    scenes_data = json.loads(scenes_path.read_text(encoding="utf-8")) if scenes_path.exists() else {"scenes": []}
-    return members, scenes_data, warnings
-
-
-def calc_counts(items: list[dict[str, Any]]) -> dict[str, int]:
-    counts = {s: 0 for s in VALID_STATUSES}
-    for it in items:
-        st = it.get("status", "todo")
-        if st in counts:
-            counts[st] += 1
-    counts["total"] = len(items)
-    return counts
-
-
-def build_markdown(members: list[dict[str, Any]], scenes_data: dict[str, Any], generated_at: str) -> str:
-    all_tasks = [t for m in members for t in m.get("tasks", [])]
-    overall = calc_counts(all_tasks)
-    overall_pct = (overall["done"] / overall["total"] * 100.0) if overall["total"] else 0.0
-
-    scenes = scenes_data.get("scenes", [])
-    sc_counts = calc_counts(scenes)
-    sc_pct = (sc_counts["done"] / sc_counts["total"] * 100.0) if sc_counts["total"] else 0.0
-
-    develop_head = run_git("log", "-1", "--format=%h (%ad)", "--date=short", "develop") or "-"
-    main_head = run_git("log", "-1", "--format=%h (%ad)", "--date=short", "main") or "-"
-
-    lines: list[str] = [
-        "# 《失控的 Py 宇宙》全员统一进度看板（自动生成）",
+def markdown(d):
+    lines = [
+        f"# {cell(d['title'])} · 团队进度",
         "",
-        f"> **刷新时间**：`{generated_at}` ｜ **`develop` 基线**：`{develop_head}` ｜ **`main` 发版基线**：`{main_head}`",
-        "> **刷新方式**：每人只改自己的 `docs/progress/<角色>.json`（0 合并冲突），运行 `python tools/build_progress_board.py` 自动更新本页与 [可视化网页看板](docs/progress/dashboard.html)。",
+        f"{cell(d['generated_at'])}　{cell(d['source'])}　[打开离线看板](docs/progress/dashboard.html)",
         "",
-        "---",
+        f"分支快照　{cell(d['base_ref'])} {d['base_hash']}　/　{cell(d['release_ref'])} {d['release_hash']}",
         "",
-        "## 1. 全队总览",
+        "每人维护自己的进度档案。负责人同步 Git 后使用看板生成器的 `--integrated` 模式刷新本页。分支数据以生成时的本地引用为准。",
         "",
-        f"- **团队任务完成率**：`{make_bar(overall_pct)}` **{overall_pct:.1f}%**（✅ {overall['done']} / {overall['total']} ｜ 🔍 待复验 {overall['in_review']} ｜ 🔨 开发中 {overall['in_progress']} ｜ 🚧 阻塞 {overall['blocked']} ｜ ⬜ 未开始 {overall['todo']}）",
-        f"- **19 场主线实机验收**：`{make_bar(sc_pct)}` **{sc_pct:.1f}%**（✅ {sc_counts['done']} / {sc_counts['total']} ｜ 🔍 待复验 {sc_counts['in_review']} ｜ 🔨 开发中 {sc_counts['in_progress']} ｜ 🚧 阻塞 {sc_counts['blocked']} ｜ ⬜ 未开始 {sc_counts['todo']}）",
-        "",
-        "| 成员 | 分支 | 已验收 | 待复验 | 开发中 | 阻塞 | 未开始 | 完成率 | 分支最新提交 | 合入 `develop` 状态 |",
-        "| --- | --- | :---: | :---: | :---: | :---: | :---: | :---: | --- | :---: |",
     ]
 
-    for m in members:
-        c = calc_counts(m.get("tasks", []))
-        pct = (c["done"] / c["total"] * 100.0) if c["total"] else 0.0
-        g = m["_git"]
-        sync_badge = "✅ 已同步" if g["unmerged"] == 0 else f"⚠️ 未合入 {g['unmerged']} 条"
-        lines.append(
-            f"| **{m['name']}** | `{m['branch']}` | {c['done']} | {c['in_review']} | {c['in_progress']} | {c['blocked']} | {c['todo']} | **{pct:.0f}%** | `{g['hash']}` ({g['date']}) | {sync_badge} |"
-        )
-
-    # Blocker red list
-    blockers: list[tuple[str, str, str, str, str]] = []
-    for m in members:
-        for t in m.get("tasks", []):
-            if t.get("status") == "blocked":
-                blockers.append((t["id"], m["name"], t.get("priority", "P1"), t["title"], t.get("blocked_by", "-")))
-    for s in scenes:
-        if s.get("status") == "blocked":
-            blockers.append((s["id"], s["owners"], "P0", f"[{s['act']}] {s['name']}", s.get("note", "-")))
-
-    lines += ["", "## 2. 🚧 阻塞项红榜（优先打通）", ""]
-    if not blockers:
-        lines.append("🎉 当前无阻塞项！")
-    else:
-        lines += [
-            "| 编号 | 归属/交接 | 级别 | 阻塞事项 | 卡点 / 等待谁 |",
-            "| --- | --- | :---: | --- | --- |",
-        ]
-        for bid, owner, prio, title, why in blockers:
-            lines.append(f"| `{bid}` | {owner} | **{prio}** | {title} | {why} |")
-
-    # 19 scenes matrix
-    lines += [
-        "",
-        "## 3. 🎬 19 场主线逐场实机验收矩阵",
-        "",
-        f"> 对齐 [docs/STORY_ACCEPTANCE.md](docs/STORY_ACCEPTANCE.md)（共 {len(scenes)} 场：序幕 7 场 + 第一幕 12 场）。",
-        "",
-        "| 编号 | 幕次 | 场次 | 状态 | 交接链 | 当前实机说明 |",
-        "| --- | :---: | --- | :---: | --- | --- |",
-    ]
-    for s in scenes:
-        meta = STATUS_META[s["status"]]
-        lines.append(
-            f"| `{s['id']}` | {s['act']} | {s['name']} | {meta['icon']} {meta['label']} | {s['owners']} | {s.get('note', '')} |"
-        )
-
-    # Per-member details
-    lines += ["", "## 4. 📋 各成员任务明细与下一步", ""]
-    for m in members:
-        g = m["_git"]
-        lines += [
-            f"### {m['name']}（`{m['branch']}`）",
-            f"- **职责**：{m['role']}",
-            f"- **独占目录**：`{m['exclusive_dir']}`",
-            f"- **最新提交**：`{g['hash']}`（{g['date']}）{g['subject']}",
-            f"- **下一步聚焦**：{m.get('next_focus', '-')}",
-            "",
-            "| 编号 | 里程碑 | 级别 | 状态 | 任务 | 实测证据 / 阻塞说明 |",
-            "| --- | :---: | :---: | :---: | --- | --- |",
-        ]
-        for t in m.get("tasks", []):
-            meta = STATUS_META[t["status"]]
-            detail = t.get("evidence", "")
-            if t.get("blocked_by"):
-                detail = f"**卡点**：{t['blocked_by']}" + (f"（{detail}）" if detail else "")
-            lines.append(
-                f"| `{t['id']}` | {t.get('milestone', '-')} | {t.get('priority', '-')} | {meta['icon']} {meta['label']} | {t['title']} | {detail} |"
-            )
+    def table(headers, rows):
+        lines.append("| " + " | ".join(headers) + " |")
+        lines.append("| " + " | ".join(["---"] * len(headers)) + " |")
+        for row in rows:
+            lines.append("| " + " | ".join(cell(v) for v in row) + " |")
         lines.append("")
 
+    def summary(label, c):
+        parts = [f"{STATUS[k][0]} {c[k]}" for k in STATUS if k != "done"]
+        lines.append(
+            f"- **{label}**　{c['done']}/{c['total']} 已验收（{c['pct']:.1f}%）　"
+            + " · ".join(parts)
+        )
+
+    summary("团队任务", d["tasks"])
+    if d["scenes"]:
+        summary("逐场验收", d["acceptance"])
+    lines.extend(["", "## 需要协调", ""])
+    if d["blockers"]:
+        table(
+            ["优先级", "编号", "负责人 / 交接", "事项", "卡点"],
+            (
+                (b["priority"], b["id"], b["owner"], b["title"], b["why"])
+                for b in d["blockers"]
+            ),
+        )
+    else:
+        lines.extend(["暂无阻塞。", ""])
+    lines.extend(
+        [
+            "## 成员与分支",
+            "",
+            "待合入为成员分支独有提交数，落后为基线独有提交数。未知表示缺少可靠的 Git 数据。",
+            "",
+        ]
+    )
+    rows = []
+    for m in d["members"]:
+        c, g = counts(m["tasks"]), m["_git"]
+        rows.append(
+            [
+                m["name"],
+                f"{c['done']}/{c['total']} ({c['pct']:.1f}%)",
+                c["in_review"],
+                c["in_progress"],
+                c["blocked"],
+                c["todo"],
+                f"{g['ref']} {g['hash']}",
+                " · ".join(filter(None, [g["label"], g["note"]])),
+            ]
+        )
+    table(
+        [
+            "成员",
+            "已验收",
+            "待复验",
+            "开发中",
+            "阻塞",
+            "未开始",
+            "分支快照",
+            "对比基线",
+        ],
+        rows,
+    )
+
+    lines.extend(
+        [
+            "## 分支自报变动",
+            "",
+            "以下仅列成员在自己分支上更新的档案，未计入上方验收数字。",
+            "",
+        ]
+    )
+    if d["changes"]:
+        table(
+            ["成员", "档案提交", "变动", "编号", "事项", "分支说明"],
+            (
+                (c["owner"], c["hash"], c["kind"], c["id"], c["title"], c["detail"])
+                for c in d["changes"]
+            ),
+        )
+    else:
+        lines.extend(["当前可比档案中未发现新增变动。", ""])
+    if d["scenes"]:
+        lines.extend([f"## 逐场验收（{len(d['scenes'])} 场）", ""])
+        table(
+            ["编号", "幕次", "场次", "状态", "交接", "说明"],
+            (
+                (
+                    s["id"],
+                    s["act"],
+                    s["name"],
+                    STATUS[s["status"]][0],
+                    s["owners"],
+                    details(s),
+                )
+                for s in d["scenes"]
+            ),
+        )
+    lines.extend(["## 任务明细", ""])
+    for m in d["members"]:
+        g = m["_git"]
+        lines.extend(
+            [
+                f"### {cell(m['name'])}",
+                "",
+                f"- 档案更新　{cell(m.get('updated_at', '未填写'))}　·　{cell(m.get('role', ''))}",
+                f"- 最近提交　{g['hash']}　{cell(g['date'])}　{cell(g['subject'])}",
+                f"- 下一步　{cell(m.get('next_focus', '未填写'))}",
+                "",
+            ]
+        )
+        table(
+            ["编号", "里程碑", "级别", "状态", "任务", "证据 / 卡点"],
+            (
+                (
+                    t["id"],
+                    t.get("milestone", "—"),
+                    t.get("priority", "—"),
+                    STATUS[t["status"]][0],
+                    t["title"],
+                    details(t),
+                )
+                for t in m["tasks"]
+            ),
+        )
     return "\n".join(lines).rstrip() + "\n"
 
 
-def build_html(members: list[dict[str, Any]], scenes_data: dict[str, Any], generated_at: str) -> str:
-    payload = {
-        "generated_at": generated_at,
-        "develop_head": run_git("log", "-1", "--format=%h (%ad)", "--date=short", "develop") or "-",
-        "main_head": run_git("log", "-1", "--format=%h (%ad)", "--date=short", "main") or "-",
-        "members": members,
-        "scenes": scenes_data.get("scenes", []),
-        "status_meta": STATUS_META,
+def details(item):
+    return " · ".join(
+        dict.fromkeys(
+            item[k] for k in ("blocked_by", "evidence", "note") if item.get(k)
+        )
+    )
+
+
+def publish(root, board):
+    template = (
+        Path(__file__).with_name("dashboard.template.html").read_text(encoding="utf-8")
+    )
+    require(template.count("__BOARD_DATA__") == 1, "看板模板缺少唯一数据入口")
+    payload = json.dumps(board, ensure_ascii=False, allow_nan=False).replace(
+        "<", "\\u003c"
+    )
+    files = {
+        root / "PROGRESS.md": markdown(board),
+        root / FOLDER / "dashboard.html": template.replace("__BOARD_DATA__", payload),
     }
-    data_json = json.dumps(payload, ensure_ascii=False).replace("</", "<\\/")
-    return f"""<!DOCTYPE html>
-<html lang="zh-CN">
-<head>
-<meta charset="UTF-8" />
-<meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>《失控的 Py 宇宙》全员统一进度看板</title>
-<style>
-  :root {{
-    --bg: #f8fafc; --card: #ffffff; --text: #0f172a; --muted: #64748b;
-    --border: #e2e8f0; --accent: #2563eb;
-  }}
-  * {{ box-sizing: border-box; }}
-  body {{ margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); }}
-  .wrap {{ max-width: 1260px; margin: 0 auto; padding: 24px 20px 48px; }}
-  header {{ display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end; gap: 12px; margin-bottom: 20px; }}
-  h1 {{ margin: 0; font-size: 24px; }}
-  .meta {{ font-size: 13px; color: var(--muted); }}
-  .grid-kpi {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px; margin-bottom: 20px; }}
-  .card {{ background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 16px; box-shadow: 0 1px 2px rgba(15,23,42,.04); }}
-  .kpi-title {{ font-size: 13px; color: var(--muted); margin-bottom: 6px; }}
-  .kpi-val {{ font-size: 26px; font-weight: 700; }}
-  .bar {{ height: 8px; background: #e2e8f0; border-radius: 999px; overflow: hidden; margin-top: 8px; }}
-  .bar > span {{ display: block; height: 100%; background: linear-gradient(90deg, #22c55e, #16a34a); }}
-  .member-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; margin-bottom: 22px; }}
-  .m-card {{ cursor: pointer; transition: border-color .15s, transform .15s; }}
-  .m-card:hover {{ border-color: var(--accent); transform: translateY(-1px); }}
-  .m-card.active {{ border: 2px solid var(--accent); }}
-  .m-name {{ font-weight: 700; font-size: 14px; margin-bottom: 4px; }}
-  .m-branch {{ font-family: ui-monospace, Consolas, monospace; font-size: 12px; color: var(--muted); }}
-  .pill {{ display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; }}
-  .sync-ok {{ background: #dcfce7; color: #15803d; }}
-  .sync-warn {{ background: #fef3c7; color: #b45309; }}
-  .blockers {{ border-left: 4px solid #dc2626; background: #fff5f5; margin-bottom: 22px; }}
-  .blockers h2 {{ margin: 0 0 10px; font-size: 16px; color: #b91c1c; }}
-  .controls {{ display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 14px; align-items: center; }}
-  select, input {{ padding: 7px 10px; border: 1px solid var(--border); border-radius: 8px; background: #fff; font-size: 13px; }}
-  table {{ width: 100%; border-collapse: collapse; font-size: 13px; }}
-  th, td {{ text-align: left; padding: 10px 10px; border-bottom: 1px solid var(--border); vertical-align: top; }}
-  th {{ background: #f8fafc; color: var(--muted); font-weight: 600; }}
-  .mono {{ font-family: ui-monospace, Consolas, monospace; font-size: 12px; }}
-  .scene-strip {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 8px; margin-top: 10px; }}
-  .scene-item {{ border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; background: #fff; font-size: 12px; }}
-  h2.sec {{ font-size: 17px; margin: 22px 0 10px; }}
-</style>
-</head>
-<body>
-<div class="wrap">
-  <header>
-    <div>
-      <h1>《失控的 Py 宇宙》全员统一进度看板</h1>
-      <div class="meta" id="headerMeta"></div>
-    </div>
-    <div class="meta">数据源：<code>docs/progress/*.json</code> ｜ 刷新命令：<code>python tools/build_progress_board.py</code></div>
-  </header>
-
-  <div class="grid-kpi" id="kpiGrid"></div>
-  <div class="card blockers" id="blockerBox"></div>
-
-  <h2 class="sec">团队成员进度（点击卡片筛选任务）</h2>
-  <div class="member-grid" id="memberGrid"></div>
-
-  <h2 class="sec">任务明细</h2>
-  <div class="card">
-    <div class="controls">
-      <select id="fMember"><option value="all">全部成员</option></select>
-      <select id="fStatus">
-        <option value="all">全部状态</option>
-        <option value="blocked">🚧 阻塞中</option>
-        <option value="in_progress">🔨 开发中</option>
-        <option value="in_review">🔍 待复验</option>
-        <option value="todo">⬜ 未开始</option>
-        <option value="done">✅ 已验收</option>
-      </select>
-      <select id="fPrio">
-        <option value="all">全部优先级</option>
-        <option value="P0">P0</option>
-        <option value="P1">P1</option>
-        <option value="P2">P2</option>
-      </select>
-      <input id="fSearch" type="search" placeholder="搜索任务/编号/证据..." style="min-width:220px;" />
-    </div>
-    <div style="overflow-x:auto;">
-      <table>
-        <thead><tr><th>编号</th><th>成员</th><th>里程碑</th><th>级别</th><th>状态</th><th>任务</th><th>证据 / 卡点</th></tr></thead>
-        <tbody id="taskBody"></tbody>
-      </table>
-    </div>
-  </div>
-
-  <h2 class="sec">19 场主线实机验收热力图（序幕 7 场 + 第一幕 12 场）</h2>
-  <div class="scene-strip" id="sceneStrip"></div>
-</div>
-<script>
-const DATA = {data_json};
-const M = DATA.status_meta;
-const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({{"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}}[c]));
-
-document.getElementById("headerMeta").textContent =
-  `刷新时间：${{DATA.generated_at}} ｜ develop：${{DATA.develop_head}} ｜ main：${{DATA.main_head}}`;
-
-const allTasks = DATA.members.flatMap(m => m.tasks.map(t => ({{...t, memberId: m.id, memberName: m.name}})));
-const countBy = (arr, st) => arr.filter(x => x.status === st).length;
-const taskPct = allTasks.length ? Math.round(countBy(allTasks, "done") / allTasks.length * 100) : 0;
-const scenePct = DATA.scenes.length ? Math.round(countBy(DATA.scenes, "done") / DATA.scenes.length * 100) : 0;
-const blockerCount = countBy(allTasks, "blocked") + countBy(DATA.scenes, "blocked");
-
-document.getElementById("kpiGrid").innerHTML = `
-  <div class="card"><div class="kpi-title">团队任务总完成率</div><div class="kpi-val">${{taskPct}}% <span style="font-size:14px;color:#64748b">(${{countBy(allTasks,"done")}}/${{allTasks.length}})</span></div><div class="bar"><span style="width:${{taskPct}}%"></span></div></div>
-  <div class="card"><div class="kpi-title">19 场主线实机验收</div><div class="kpi-val">${{scenePct}}% <span style="font-size:14px;color:#64748b">(${{countBy(DATA.scenes,"done")}}/${{DATA.scenes.length}})</span></div><div class="bar"><span style="width:${{scenePct}}%"></span></div></div>
-  <div class="card"><div class="kpi-title">开发中 / 待复验</div><div class="kpi-val">${{countBy(allTasks,"in_progress")}} / ${{countBy(allTasks,"in_review")}}</div><div class="kpi-title" style="margin-top:6px">含主线待复验 ${{countBy(DATA.scenes,"in_review")}} 场</div></div>
-  <div class="card"><div class="kpi-title">当前阻塞项总数</div><div class="kpi-val" style="color:${{blockerCount?'#dc2626':'#16a34a'}}">${{blockerCount}}</div><div class="kpi-title" style="margin-top:6px">红榜优先打通</div></div>
-`;
-
-const blockers = [
-  ...allTasks.filter(t => t.status === "blocked").map(t => ({{id: t.id, who: t.memberName, title: t.title, why: t.blocked_by || "-"}})),
-  ...DATA.scenes.filter(s => s.status === "blocked").map(s => ({{id: s.id, who: s.owners, title: `[${{s.act}}] ${{s.name}}`, why: s.note || "-"}}))
-];
-document.getElementById("blockerBox").innerHTML = blockers.length
-  ? `<h2>🚧 阻塞项红榜（共 ${{blockers.length}} 项）</h2>` + blockers.map(b =>
-      `<div style="font-size:13px;margin:6px 0"><strong>[${{esc(b.id)}}]</strong> ${{esc(b.title)}} <span style="color:#64748b">（${{esc(b.who)}}）</span> — <span style="color:#b91c1c">${{esc(b.why)}}</span></div>`
-    ).join("")
-  : `<h2>🎉 当前无阻塞项</h2>`;
-
-const fMember = document.getElementById("fMember");
-DATA.members.forEach(m => {{
-  const opt = document.createElement("option");
-  opt.value = m.id; opt.textContent = m.name;
-  fMember.appendChild(opt);
-}});
-
-function renderMembers() {{
-  const cur = fMember.value;
-  document.getElementById("memberGrid").innerHTML = DATA.members.map(m => {{
-    const done = countBy(m.tasks, "done"), total = m.tasks.length;
-    const pct = total ? Math.round(done / total * 100) : 0;
-    const g = m._git || {{}};
-    const sync = g.unmerged > 0
-      ? `<span class="pill sync-warn">未合入 ${{g.unmerged}}</span>`
-      : `<span class="pill sync-ok">已同步 develop</span>`;
-    return `<div class="card m-card ${{cur===m.id?'active':''}}" onclick="toggleMember('${{m.id}}')">
-      <div class="m-name">${{esc(m.name)}}</div>
-      <div class="m-branch">${{esc(m.branch)}} · ${{esc(g.hash||'-')}} (${{esc(g.date||'-')}})</div>
-      <div style="margin:8px 0;display:flex;justify-content:space-between;align-items:center">
-        <strong>${{pct}}% (${{done}}/${{total}})</strong>${{sync}}
-      </div>
-      <div class="bar"><span style="width:${{pct}}%"></span></div>
-      <div style="font-size:12px;color:#475569;margin-top:8px">下一步：${{esc(m.next_focus||'-')}}</div>
-    </div>`;
-  }}).join("");
-}}
-
-window.toggleMember = id => {{
-  fMember.value = (fMember.value === id) ? "all" : id;
-  renderMembers(); renderTasks();
-}};
-
-function renderTasks() {{
-  const fm = fMember.value, fs = document.getElementById("fStatus").value, fp = document.getElementById("fPrio").value;
-  const q = document.getElementById("fSearch").value.trim().toLowerCase();
-  const rows = allTasks.filter(t =>
-    (fm === "all" || t.memberId === fm) &&
-    (fs === "all" || t.status === fs) &&
-    (fp === "all" || t.priority === fp) &&
-    (!q || `${{t.id}} ${{t.title}} ${{t.evidence||''}} ${{t.blocked_by||''}} ${{t.memberName}}`.toLowerCase().includes(q))
-  );
-  document.getElementById("taskBody").innerHTML = rows.map(t => {{
-    const st = M[t.status];
-    const info = t.blocked_by ? `<strong style="color:#b91c1c">卡点：</strong>${{esc(t.blocked_by)}} ${{t.evidence?'('+esc(t.evidence)+')':''}}` : esc(t.evidence||'');
-    return `<tr>
-      <td class="mono">${{esc(t.id)}}</td>
-      <td>${{esc(t.memberName)}}</td>
-      <td>${{esc(t.milestone||'-')}}</td>
-      <td><strong>${{esc(t.priority||'-')}}</strong></td>
-      <td><span class="pill" style="background:${{st.bg}};color:${{st.color}}">${{st.icon}} ${{st.label}}</span></td>
-      <td>${{esc(t.title)}}</td>
-      <td style="color:#475569">${{info}}</td>
-    </tr>`;
-  }}).join("") || `<tr><td colspan="7" style="text-align:center;color:#94a3b8;padding:20px">无匹配任务</td></tr>`;
-}}
-
-document.getElementById("sceneStrip").innerHTML = DATA.scenes.map(s => {{
-  const st = M[s.status];
-  return `<div class="scene-item" style="border-left:4px solid ${{st.color}}">
-    <div style="display:flex;justify-content:space-between;margin-bottom:4px">
-      <strong class="mono">${{esc(s.id)}} · ${{esc(s.act)}}</strong>
-      <span class="pill" style="background:${{st.bg}};color:${{st.color}}">${{st.icon}} ${{st.label}}</span>
-    </div>
-    <div style="font-weight:600;margin-bottom:3px">${{esc(s.name)}}</div>
-    <div style="color:#64748b">${{esc(s.note||'')}}</div>
-  </div>`;
-}}).join("");
-
-["fMember","fStatus","fPrio"].forEach(id => document.getElementById(id).addEventListener("change", () => {{ renderMembers(); renderTasks(); }}));
-document.getElementById("fSearch").addEventListener("input", renderTasks);
-renderMembers(); renderTasks();
-</script>
-</body>
-</html>
-"""
+    # Render both outputs and stage in the same directories before replacing any snapshot.
+    staged = {}
+    try:
+        for dest, content in files.items():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=dest.parent, delete=False
+            ) as f:
+                staged[dest] = Path(f.name)
+                f.write(content)
+        for dest, tmp in staged.items():
+            os.replace(tmp, dest)
+            print(f"已生成 {dest}")
+    finally:
+        for tmp in staged.values():
+            tmp.unlink(missing_ok=True)
 
 
-def main() -> int:
-    members, scenes_data, warnings = load_data()
-    if warnings:
-        print("校验警告:")
-        for w in warnings:
-            print("  -", w)
-
-    now_str = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
-    OUT_MD.write_text(build_markdown(members, scenes_data, now_str), encoding="utf-8")
-    OUT_HTML.write_text(build_html(members, scenes_data, now_str), encoding="utf-8")
-    print(f"OK generated: {OUT_MD}")
-    print(f"OK generated: {OUT_HTML}")
-    return 0
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--root", type=Path, default=Path.cwd(), help="目标仓库根目录")
+    cli.add_argument(
+        "--base-ref", help="指定基线，例如 develop、origin/develop 或提交号"
+    )
+    cli.add_argument(
+        "--integrated", action="store_true", help="从指定基线读取档案，忽略工作区进度"
+    )
+    group = cli.add_mutually_exclusive_group()
+    group.add_argument("--check", action="store_true", help="只校验，不写入看板")
+    group.add_argument(
+        "--json", action="store_true", help="将完整快照输出到标准输出，不写入看板"
+    )
+    args = cli.parse_args()
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8")
+        sys.stderr.reconfigure(encoding="utf-8")
+    root = args.root.resolve()
+    try:
+        data = load_board(root, args)
+        if args.json:
+            print(json.dumps(data, ensure_ascii=False, allow_nan=False))
+            return 0
+        print(
+            f"{data['source']}　{len(data['members'])} 人　{data['tasks']['total']} 项任务　"
+            f"{len(data['scenes'])} 场　{len(data['blockers'])} 项阻塞　{len(data['changes'])} 条分支变动"
+        )
+        for m in data["members"]:
+            if m["_git"]["note"]:
+                print(f"{m['name']}　{m['_git']['note']}", file=sys.stderr)
+        if not args.check:
+            publish(root, data)
+        return 0
+    except (OSError, ValueError) as exc:
+        print(f"看板未刷新　{exc}", file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":

@@ -50,7 +50,7 @@ flowchart LR
 
 | 技能 | 定位 | 解决什么痛点 |
 |---|---|---|
-| [`team-progress-cn`](./skills/team/team-progress-cn/SKILL.md) | **多人项目统一进度看板** | 解决多人 Git 仓库进度散落与合并冲突：强制“一人一档 JSON + 证据必填校验 + Git 分支同步检测”，一键自动生成根目录 `PROGRESS.md` 与离线可视化 HTML 看板 |
+| [`team-progress-cn`](./skills/team/team-progress-cn/SKILL.md) | **多人项目统一进度看板** | 分开统计集成验收与分支自报，显示待合入和落后提交，校验个人档案与证据，生成 `PROGRESS.md` 和可筛选阻塞、待复验事项的离线看板 |
 
 ---
 
