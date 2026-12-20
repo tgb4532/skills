@@ -138,6 +138,114 @@ class GuardTest(unittest.TestCase):
         self.assertFalse((self.root / FOLDER / "view.tscn").exists())
         self.assertEqual((self.root / "art/prod.gd").read_text(), "permanent")
 
+    def enable_playtests(self, bridge=False):
+        self.git("switch", "develop")
+        policy = json.loads((self.root / POLICY).read_text("utf8"))
+        policy["godot_playtests"] = {"exempt": ["art/verify.py"]}
+        owner = policy["members"][BRANCH]
+        owner["game_entries"] = [] if bridge else ["show.tscn"]
+        if bridge:
+            owner["bridge"] = {"path": "shared/bridge.gd", "sources": ["art/"], "methods": ["run"]}
+            self.write("shared/bridge.gd", "extends RefCounted\nstatic func run(): return true\n")
+        self.write(POLICY, policy)
+        self.write("show.tscn", '[gd_scene format=3]\n[node name="Game" type="Node3D"]\n')
+        self.git("add", ".")
+        self.git("commit", "-qm", "trusted game policy")
+        self.git("push", "origin", "develop")
+        self.guard("install")
+        self.git("switch", BRANCH)
+        self.git("merge", "--ff-only", "develop")
+
+    def playable(self, entry="preview.tscn"):
+        return {"purpose": "测移动", "entry": entry, "covers": ["art/move.py"],
+                "steps": "朝门走一步", "expected": "门打开", "retry": "退出后重新进入"}
+
+    def demo_scene(self):
+        self.write(FOLDER + "manifest.json", self.playable())
+        self.write(FOLDER + "main.gd", 'extends Node3D\nconst API = preload("res://shared/bridge.gd")\n'
+                   'func _input(e):\n    if e.is_action_pressed("ui_accept"):\n        $Door.visible = not API.run()\n')
+        self.write(FOLDER + "preview.tscn", (
+            '[gd_scene format=3]\n[ext_resource type="Script" path="res://' + FOLDER + 'main.gd" id="1"]\n'
+            '[node name="Room" type="Node3D"]\nscript = ExtResource("1")\n'
+            '[node name="Door" type="MeshInstance3D" parent="."]\n'))
+
+    def test_playtest_commit_push_and_review(self):
+        self.enable_playtests(bridge=True)
+        self.write("art/move.py", "speed=8")
+        self.git("add", ".")
+        self.assertIn("待补实机场景", self.git("commit", "-qm", "code only", ok=False))
+        self.demo_scene()  # Worktree-only scene cannot satisfy a staged change.
+        self.assertIn("art/move.py", self.guard("staged", ok=False))
+        self.git("commit", "-qm", "bypass", "--no-verify")
+        self.assertIn("待补实机场景", self.git("push", "origin", BRANCH, ok=False))
+        self.guard("check", "--branch", BRANCH, ok=False)
+        self.git("add", ".")
+        self.git("commit", "-qm", "attach the playable scene")
+        self.guard("check", "--branch", BRANCH)
+        self.git("push", "origin", BRANCH)
+        self.git("switch", "develop")
+        self.git("merge", "--no-ff", "--no-edit", BRANCH)
+        self.git("push", "origin", "develop")
+        self.guard("cleanup", "m4/viewer", "--accepted", "--apply")
+        self.assertTrue((self.root / "art/move.py").is_file())
+
+    def test_playtest_rejects_script_panel_missing_dependency_and_fake_bridge(self):
+        self.enable_playtests(bridge=True)
+        self.write("art/move.py", "speed=8")
+        self.demo_scene()
+        scene = FOLDER + "preview.tscn"
+        valid = (self.root / scene).read_text("utf8")
+        for text in ("", '[gd_scene format=3]\n[node name="Empty" type="Node3D"]\n',
+                     valid.replace("MeshInstance3D", "Button").replace("Node3D", "Control"),
+                     valid.replace("main.gd", "missing.gd")):
+            self.write(scene, text)
+            self.git("add", ".")
+            self.guard("staged", ok=False)
+        self.write(scene, valid)
+        for field, value in (("entry", "main.gd"), ("steps", " "), ("retry", ""), ("expected", ""),
+                             ("covers", ["art/*"]), ("covers", ["art/other.py"]), ("covers", [])):
+            self.write(FOLDER + "manifest.json", dict(self.playable(), **{field: value}))
+            self.git("add", ".")
+            self.guard("staged", ok=False)
+        self.demo_scene()
+        self.write(FOLDER + "main.gd", '# preload("res://shared/bridge.gd")\nextends Node3D\n')
+        self.git("add", ".")
+        self.assertIn("正式桥接", self.guard("staged", ok=False))
+        self.write(FOLDER + "main.gd", 'extends Node3D\nconst API = preload("res://shared/bridge.gd")\n')
+        self.git("add", ".")
+        self.assertIn("正式桥接", self.guard("staged", ok=False))
+        self.demo_scene()
+        self.write("art/.gdignore", "")
+        self.git("add", ".")
+        self.assertIn("忽略", self.guard("staged", ok=False))
+
+    def test_playtest_main_route_and_exempt_changes(self):
+        self.enable_playtests()
+        self.write("art/verify.py", "assert True")
+        self.write("art/docs/参数.md", "尺寸")
+        profile = json.loads((self.root / PROFILE).read_text("utf8"))
+        profile["next_focus"] = "实机复验"
+        self.write(PROFILE, profile)
+        self.git("add", ".")
+        self.git("commit", "-qm", "tests, documentation and progress only")
+        self.write("art/move.py", "speed=1")
+        profile["playtests"] = [self.playable("not-approved.tscn")]
+        self.write(PROFILE, profile)
+        self.git("add", ".")
+        self.assertIn("未核准", self.guard("staged", ok=False))
+        profile["playtests"] = [self.playable("show.tscn")]
+        self.write(PROFILE, profile)
+        self.git("add", ".")
+        self.guard("staged")
+        self.write("art/other.py", "x=0")
+        self.git("add", ".")
+        self.assertIn("art/other.py", self.guard("staged", ok=False))
+        profile["playtests"][0]["covers"].append("art/other.py")
+        self.write(PROFILE, profile)
+        self.git("add", ".")
+        self.git("commit", "-qm", "use game route")
+        self.guard("check", "--branch", BRANCH)
+
     def test_legacy_and_install(self):
         self.git("switch", "develop")
         self.guard("install")

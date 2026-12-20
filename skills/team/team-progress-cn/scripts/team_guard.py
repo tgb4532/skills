@@ -46,6 +46,12 @@ def checked_path(path):
 def policy_at(path):
     policy = parse(path.read_bytes(), path.name)
     fields(policy, ["remote", "base", "release"], path.name)
+    if "godot_playtests" in policy:
+        playtests = policy["godot_playtests"]
+        require(isinstance(playtests, dict) and isinstance(playtests.get("exempt", []), list),
+                "godot_playtests 应为对象，exempt 应为路径数组")
+        for exempt in playtests.get("exempt", []):
+            checked_path(exempt)
     members = policy.get("members")
     require(isinstance(members, dict) and members, "未配置成员")
     ids = set()
@@ -55,6 +61,20 @@ def policy_at(path):
         ids.add(member["id"])
         require(name not in (policy["base"], policy["release"]), "成员分支与主干冲突")
         require(checked_path(member["module"]) + "/" in member["allow"], f"{name} 的模块不在授权目录")
+        if "godot_playtests" in policy:
+            entries = member.get("game_entries", [])
+            require(isinstance(entries, list) and all(checked_path(p).endswith(".tscn") for p in entries),
+                    f"{name} 的 game_entries 应为 .tscn 路径数组")
+            if "bridge" in member:
+                bridge = member["bridge"]
+                require(isinstance(bridge, dict) and isinstance(bridge.get("sources"), list)
+                        and bridge["sources"] and isinstance(bridge.get("methods"), list)
+                        and bridge["methods"] and all(isinstance(m, str) and m.isidentifier()
+                                                      for m in bridge["methods"]), f"{name} 桥接配置不完整")
+                checked_path(bridge.get("path"))
+                for prefix in bridge["sources"]:
+                    require(isinstance(prefix, str) and prefix.endswith("/") and checked_path(prefix[:-1]),
+                            f"{name} 桥接 sources 应列目录，末尾需要 /")
         for rule in member["allow"]:
             checked_path(rule.removesuffix("/"))
             require(rule.split("/")[0] not in ("docs", ".git", ".agents", "tools", "PROGRESS.md"),
@@ -113,6 +133,98 @@ def check_links(head, worktree=False):
     require(not bad, "正式文件或其他自测包引用了临时入口，请先解除依赖\n" + "\n".join(sorted(bad)))
 
 
+def tracked_text(files, head, path):
+    require(files.get(checked_path(path), "").startswith("100"), f"缺少已跟踪的普通文件 {path}")
+    return git("show", f"{head}:{path}").lstrip("\ufeff")
+
+
+def scene_scripts(files, head, entry, standalone):
+    """Check serialized structure only. Never execute a contributor's code in a hook."""
+    require(entry.endswith(".tscn"), f"需要可直接运行的 Godot .tscn 场景，不能用脚本或报告代替 {entry}")
+    scene = tracked_text(files, head, entry)
+    for parent in Path(entry).parents:
+        require((parent / ".gdignore").as_posix() not in files, f"Godot 忽略了场景目录 {entry}")
+    nodes = re.findall(r"^\[node [^\n]*\]", scene, re.M)
+    require(re.search(r"^\[gd_scene[ \]]", scene, re.M) and nodes and "parent=" not in nodes[0],
+            f"场景缺少 Godot 场景头或根节点 {entry}")
+    resources = {}
+    for line in re.findall(r"^\[ext_resource [^\n]*\]", scene, re.M):
+        attrs = dict(re.findall(r'(\w+)="([^"]+)"', line))
+        path = attrs.get("path", "").removeprefix("res://")
+        require(files.get(checked_path(path), "").startswith("100"), f"{entry} 缺少场景引用 {path}")
+        resources[attrs.get("id")] = (attrs.get("type"), path)
+    scripts = []
+    for rid in re.findall(r'^script\s*=\s*ExtResource\("([^"]+)"\)', scene, re.M):
+        kind, path = resources.get(rid, (None, None))
+        require(kind == "Script", f"{entry} 的脚本引用 {rid} 无效")
+        scripts.append(path)
+    instances = re.findall(r'\binstance=ExtResource\("([^"]+)"\)', "\n".join(nodes))
+    for rid in instances:
+        require(resources.get(rid, (None,))[0] == "PackedScene", f"{entry} 的子场景引用 {rid} 无效")
+    if standalone:
+        visible = re.search(r'\btype="(?:\w*(?:2D|3D)|TextureRect|AnimatedSprite\w*|AudioStreamPlayer)"',
+                            "\n".join(nodes[1:]))
+        require(instances or (visible and scripts), f"{entry} 只有空壳或面板，需可操作的场景对象和脚本")
+    return scripts
+
+
+def playtest_coverage(config, owner, files, head, paths, report, packages):
+    """Match each gameplay change to a live route or the owner's disposable scene."""
+    info_ext = (".md", ".mdx", ".doc", ".docx", ".pdf", ".uid", ".import")
+    changed = {p for p in paths if p != report and "/dev_only/" not in p
+               and not p.lower().endswith(info_ext) and p not in config.get("exempt", [])}
+    covered = set()
+    entries = owner.get("game_entries", [])
+
+    def inspect(record, entry, source, standalone):
+        fields(record, ["steps", "expected", "retry"], source)
+        targets = record.get("covers")
+        require(isinstance(targets, list) and targets, f"{source} 的 covers 要列出本次功能文件")
+        for p in targets:
+            checked_path(p)
+            require("/dev_only/" not in p and not re.search(r"[*?\[\]]", p)
+                    and any(p.startswith(r) if r.endswith("/") else p == r for r in owner["allow"]),
+                    f"{source} 的 covers 必须是本人模块内的具体功能文件 {p}")
+        scripts = scene_scripts(files, head, entry, standalone)
+        bridge = owner.get("bridge")
+        if standalone and bridge and any(p.startswith(tuple(bridge["sources"])) for p in targets):
+            # A direct bridge reference is a preflight check, not proof of live behavior.
+            dependency = checked_path(bridge["path"])
+            require(files.get(dependency, "").startswith("100"), f"缺少正式桥接 {dependency}")
+            pattern = r'\b(?:preload|load)\s*\(\s*["\x27]res://' + re.escape(dependency) + r'["\x27]\s*\)'
+            methods = "|".join(re.escape(m) for m in bridge["methods"])
+            def invokes_bridge(script):
+                code = re.sub(r"(?m)#.*$", "", tracked_text(files, head, script))
+                names = re.findall(r"\b(\w+)\s*:?=\s*" + pattern, code)
+                receivers = [pattern, *[re.escape(n) for n in names]]
+                return any(re.search(r"\b" + receiver + rf"\s*\.\s*(?:{methods})\s*\(", code)
+                           for receiver in receivers)
+            require(any(invokes_bridge(script) for script in scripts),
+                    f"{entry} 挂载的脚本必须加载并调用正式桥接 res://{dependency} ({methods})")
+        touched = changed.intersection(targets)
+        covered.update(touched)
+        if touched:
+            print(f"待实机复验 {entry} · {record['steps']} · {record['expected']} · {record['retry']}")
+
+    for _, entry, folder, _ in packages:
+        manifest = folder + "manifest.json"
+        inspect(read_json(head, manifest), entry, manifest, True)
+
+    if report in files and (changed or report in paths):
+        routes = read_json(head, report).get("playtests", [])
+        require(isinstance(routes, list), f"{report} 的 playtests 应为数组")
+        for route in routes:
+            require(isinstance(route, dict), f"{report} 的每项 playtests 应为对象")
+            fields(route, ["entry"], report)
+            require(route["entry"] in entries, f"{report} 未核准的实机入口 {route['entry']}，请自建独立场景")
+            inspect(route, route["entry"], report, False)
+    missing = sorted(changed - covered)
+    options = (f"在 {report} 的 playtests 登记可实玩的入口 {'、'.join(entries)}，或" if entries else "")
+    require(not missing, "待补实机场景，以下改动没有对应试玩入口\n" + "\n".join(missing)
+            + f"\n请{options}在 {owner['module']}/dev_only/<功能名>/ 提交 .tscn 和 manifest.json"
+            + "（purpose、entry、covers、steps、expected、retry）。验收面板和日志不能代替实机。")
+
+
 def validate_delta(policy, name, base, head=""):
     require(name in policy["members"], f"未登记的成员分支 {name}，请负责人核实")
     owner = policy["members"][name]
@@ -145,8 +257,10 @@ def validate_delta(policy, name, base, head=""):
         for task in data["tasks"]:
             for link in re.findall(r"(?<![\w./])(?:[\w.-]+/)*docs/[\w./-]+\.md", task.get("evidence", "")):
                 require(link in files, f"{task['id']} 证据路径失效 {link}，请改为现路径或历史提交号")
-    list(demos(owner, files, head))
+    packages = [item for _, item in demos(owner, files, head)]
     if paths:
+        if "godot_playtests" in policy:
+            playtest_coverage(policy["godot_playtests"], owner, files, head, paths, report, packages)
         check_links(head)
     print(f"通过 {name} · {len(paths)} 个变更路径")
 

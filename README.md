@@ -50,7 +50,7 @@ flowchart LR
 
 | 技能 | 定位 | 解决什么痛点 |
 |---|---|---|
-| [`team-progress-cn`](./skills/team/team-progress-cn/SKILL.md) | **多人项目进度和提交检查** | 校验个人档案与交接单目录，拦截越界改动，登记可独立清理的自测功能。区分集成验收与分支自报，生成 `PROGRESS.md` 和离线团队看板 |
+| [`team-progress-cn`](./skills/team/team-progress-cn/SKILL.md) | **多人项目进度和提交检查** | 校验个人档案与交接单目录，拦截越界改动。Godot 项目可检查交付人提供的可玩场景，验收后按编号清理。区分集成验收与分支自报，生成 `PROGRESS.md` 和离线团队看板 |
 
 ---
 
