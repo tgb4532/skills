@@ -21,7 +21,7 @@ flowchart LR
 
 ---
 
-## 技能清单（共 12 个）
+## 技能清单（共 13 个）
 
 ### 一、学习与带教（`skills/learning/` · 3 个）
 
@@ -44,13 +44,14 @@ flowchart LR
 | [`skill-curator-cn`](./skills/engineering/skill-curator-cn/SKILL.md) | **技能策展、兼容性与使用频率** | 维护[上游清单](./UPSTREAMS.md)，首次检查全部技能，之后只检查新增或失败项，按客户端和项目生成本机离线看板 |
 | [`godot-scene-art-cn`](./skills/engineering/godot-scene-art-cn/SKILL.md) | **Godot 3D 场景美术与验收** | 面向 Godot 4 风格化低模 3D 场景构建：坚持可视化 `.tscn` 优先、游玩机位看图验收与防遮挡构图，附带零依赖 Python 离线低模建模/烘焙/测量/取景通用脚本 |
 
-### 三、团队协作（多人并行 · `skills/team/` · 1 个）
+### 三、团队协作（多人并行 · `skills/team/` · 2 个）
 
-> 与上方单人开发/学习技能分离，专门面向多人多分支 Git 协同场景。
+> 与上方单人开发/学习技能分离，专门面向多人多分支 Git 协同与新手团队交接交付场景。
 
 | 技能 | 定位 | 解决什么痛点 |
 |---|---|---|
 | [`team-progress-cn`](./skills/team/team-progress-cn/SKILL.md) | **多人项目进度和提交检查** | 校验个人档案与交接单目录，拦截越界改动。Godot 项目可检查交付人提供的可玩场景，验收后按编号清理。区分集成验收与分支自报，生成 `PROGRESS.md` 和离线团队看板 |
+| [`vibe-playbook-cn`](./skills/team/vibe-playbook-cn/SKILL.md) | **零代码 Vibe Coding 保姆手册编写** | 面向不会写代码的新手/学生团队交付真实工程：产出“AI 技术蓝图 + 零代码导演手册”双文档，配齐 M0 旧包清理、两段式保底路线、每步【专家×模型×市场 Skill】速查、零代码分工与 `.gitignore` 内部指导隔离 |
 
 ---
 
@@ -94,9 +95,12 @@ skills/
     │       ├── references/
     │       └── scripts/
     └── team/
-        └── team-progress-cn/
+        ├── team-progress-cn/
+        │   ├── SKILL.md
+        │   └── scripts/
+        └── vibe-playbook-cn/
             ├── SKILL.md
-            └── scripts/
+            └── references/playbook-template.md
 ```
 
 ---
