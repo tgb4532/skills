@@ -8,7 +8,8 @@
 | 主动询问所有待验 | 按项目配置刷新远端引用，已刷新则复用，运行 `python -B -X utf8 tools/review_requests.py --integrated` 看全部有效申请。只给出申请版本，后续普通推送不能替代它 |
 | 只查尚未告知的申请 | 已同步引用后用 `python -B -X utf8 tools/review_requests.py --new --json`。只读，无需重复联网 |
 | 已在对话中实际告知 | `python -B -X utf8 tools/review_requests.py --ack <完整提交号>`，多项用空格分隔。只登记本次确实说过的版本。该操作不等于通过、退回或合入 |
-| 负责人明确要求查进度或排查申请 | `python -B -X utf8 tools/review_requests.py --integrated --json`。按需读取 `changes`、`approved`、`review_issues`、`blockers`、`tasks` 和 `acceptance`。可用 `--base-ref develop` 核对本地集成提交，或传历史提交号 |
+| 负责人看进度 | 本次需要最新数据且尚未同步时先刷新一次远端。有排期用 `python -B -X utf8 tools/review_requests.py --integrated --brief` 看文字。只在核对阶段、剩余任务等明细时加 `--json` |
+| 复核提验或合入 | `python -B -X utf8 tools/review_requests.py --integrated --json` 查 `changes`、`approved`、`review_issues` 等。可用 `--base-ref develop` 核对本地集成提交，或传历史提交号 |
 | 成员更新本人档案 | `python -B -X utf8 tools/review_requests.py --check`。未加 `--integrated` 时校验工作区文件 |
 
 **提醒**　需要人工试玩时，先告诉负责人可以验什么。负责人主动询问时据实回答。同步失败不能声称没有提验。

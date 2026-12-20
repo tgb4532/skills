@@ -459,13 +459,23 @@ class GuardTest(unittest.TestCase):
         self.git("commit", "-qm", "ordinary work")
         self.git("push", "-q", "origin", BRANCH)
         self.git("switch", "-q", "develop")
+        review = (sys.executable, "-B", "-X", "utf8", GUARD.with_name("review_requests.py"))
+
         def cli(*args):
-            return json.loads(self.run_cmd(sys.executable, "-B", "-X", "utf8",
-                                          GUARD.with_name("review_requests.py"), *args, "--json"))
+            return json.loads(self.run_cmd(*review, *args, "--json"))
+
         self.assertEqual(cli("--start-day"), [])
         self.assertEqual(cli("--alerts"), ["A · 缺道具"])
         self.assertEqual(cli("--alerts"), [])
-        self.assertEqual(cli("--integrated", "--brief")["pending"], [])
+        brief = ("--integrated", "--brief")
+        lines = self.run_cmd(*review, *brief).splitlines()
+        self.assertIn("剧情实测通过 0/0 场 · 待验 0 项 · 通过待合入 0 项", lines)
+        self.assertIn("下一次验收 · 造型", lines)
+        self.assertIn("Art · A 样件 · 需要协助 · 第 1 周", lines)
+        self.assertIn("需跟进 A · 缺道具", lines)
+        details = cli(*brief)
+        self.assertEqual(details["pending"], [])
+        self.assertEqual(details["stages"][0]["remaining"], ["A"])
         self.assertEqual(cli("--member", "m4")["work"][0]["status"], "已安排")
         self.assertEqual(self.git("status", "--porcelain").strip(), "")
 
