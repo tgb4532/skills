@@ -14,7 +14,7 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from build_progress_board import fields, parse, require, validate
+from build_progress_board import fields, parse, request_at, require, review_policy, validate
 
 HOOK_MARK = "# team-progress-cn managed hook"
 SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
@@ -52,6 +52,8 @@ def policy_at(path):
                 "godot_playtests 应为对象，exempt 应为路径数组")
         for exempt in playtests.get("exempt", []):
             checked_path(exempt)
+    if "review_board" in policy:
+        checked_path(policy["review_board"])
     members = policy.get("members")
     require(isinstance(members, dict) and members, "未配置成员")
     ids = set()
@@ -225,7 +227,7 @@ def playtest_coverage(config, owner, files, head, paths, report, packages):
             + "（purpose、entry、covers、steps、expected、retry）。验收面板和日志不能代替实机。")
 
 
-def validate_delta(policy, name, base, head=""):
+def validate_delta(policy, name, base, head="", *, delivery=True):
     require(name in policy["members"], f"未登记的成员分支 {name}，请负责人核实")
     owner = policy["members"][name]
     report = f"docs/progress/{owner['id']}.json"
@@ -254,9 +256,23 @@ def validate_delta(policy, name, base, head=""):
         data = read_json(head, report)
         validate(data, report)
         require(data["id"] == owner["id"] and data["branch"] == name, f"{report} 身份或分支不匹配")
+        if "review_board" in policy:
+            previous = read_json(base, report)["tasks"] if report in snapshot(base) else []
+            prior = {t["id"]: t for t in previous}
+            for task in data["tasks"]:
+                old = prior.get(task["id"])
+                if task["status"] == "done":
+                    require(old == task, f"{task['id']} 成员不能自行标完成或改写已验结果，请用 in_review 提验")
+                if task["status"] == "in_review" and old != task:
+                    fields(task, ["evidence"], task["id"])
         for task in data["tasks"]:
             for link in re.findall(r"(?<![\w./])(?:[\w.-]+/)*docs/[\w./-]+\.md", task.get("evidence", "")):
                 require(link in files, f"{task['id']} 证据路径失效 {link}，请改为现路径或历史提交号")
+    if "review_board" in policy and not delivery:
+        if paths:
+            check_links(head)
+        print(f"日常提交通过 {name} · {len(paths)} 个变更路径，未提验")
+        return
     packages = [item for _, item in demos(owner, files, head)]
     if paths:
         if "godot_playtests" in policy:
@@ -265,12 +281,17 @@ def validate_delta(policy, name, base, head=""):
     print(f"通过 {name} · {len(paths)} 个变更路径")
 
 
-def review(policy, name, head, base=None, target=None):
+def review(policy, name, head, base=None, target=None, *, delivery=True):
     require(target in (None, policy["base"]), "成员只能合入 " + policy["base"])
     base = rev(base or policy["remote"] + "/" + policy["base"])
     head = rev(head)
     ancestor = git("merge-base", base, head).strip()
-    validate_delta(policy, name, ancestor, head)
+    validate_delta(policy, name, ancestor, head, delivery=delivery)
+    if "review_board" in policy and delivery:
+        code = submission_task(head)
+        require(code, "正式提验的提交标题应为 提验 任务编号")
+        owner = policy["members"][name]
+        request_at(Path.cwd(), owner["id"] + ".json", dict(owner, branch=name), head, code)
 
 
 def staged(policy):
@@ -283,16 +304,86 @@ def staged(policy):
         upstream = rev(policy["remote"] + "/" + policy["base"])
         require(git("merge-base", upstream, incoming).strip() == incoming, "成员只能同步集成分支")
         base = incoming
-    validate_delta(policy, name, base)
+    validate_delta(policy, name, base, delivery=False)
+
+
+def submission_task(sha):
+    match = re.fullmatch(r"提验\s+(\S+)", git("log", "-1", "--format=%s", sha).strip())
+    return match[1] if match else None
+
+
+def check_approval(policy, parent, sha, expected=None):
+    """Read approvals from the trusted integration parent, never the incoming tree."""
+    board = read_json(parent, policy["review_board"])
+    queue = review_policy(board)
+    require(queue is not None, "集成基线缺少 review_queue")
+    returned, approved, _ = queue
+    code = submission_task(sha)
+    require(code, "合入必须指向提验提交，不能带入之后的普通推送")
+    names = [b for b, m in policy["members"].items() if (m["id"], code, sha) in approved]
+    require(len(names) == 1, f"{code} 版本 {sha[:7]} 缺少负责人实测通过记录")
+    name = names[0]
+    require(expected in (None, name), f"提验版本属于 {name}")
+    owner = policy["members"][name]
+    # Earlier requests with different IDs are part of the same incoming history.
+    # Do not merge through a second, still-unreviewed task.
+    requests = git("log", "--first-parent", "--no-merges", "--format=%H %s",
+                   "--grep=^提验", f"{parent}..{sha}")
+    seen = set()
+    for line in requests.splitlines():
+        commit, _, subject = line.partition(" ")
+        match = re.fullmatch(r"提验\s+(\S+)", subject)
+        if not match or match[1] in seen:
+            continue
+        task = match[1]
+        seen.add(task)
+        require((owner["id"], task, commit) in approved,
+                f"同一分支还包含未通过的提验 {task} {commit[:7]}，先分离改动或复验")
+        stop = returned.get((owner["id"], task))
+        if stop:
+            require(stop != commit and git("merge-base", stop, commit).strip() == stop,
+                    f"{task} {commit[:7]} 已退回或历史已变化")
+        request_at(Path.cwd(), owner["id"] + ".json", dict(owner, branch=name), commit, task)
+    require(code in seen, "提验版本已经合入或不是独立提交")
+    review(policy, name, sha, parent)
+    return name
+
+
+def release_check(policy, old, new, base):
+    require(old.strip("0") and git("rev-list", "--parents", "-1", new).split()[1:] == [old, base],
+            "main 只接收当前 develop 的 --no-ff 发布合并")
+    require(git("rev-parse", f"{new}^{{tree}}") == git("rev-parse", f"{base}^{{tree}}"),
+            "发布内容与已测 develop 不一致")
+
+
+def verify_merge_tree(parent, proposed, merged):
+    """Keep unrelated upstream work and require the exact reviewed files."""
+    def changed(left, right):
+        names = git("diff", "--name-only", "--no-renames", "-z", left, right, "--")
+        return set(filter(None, names.split("\0")))
+
+    ancestor = git("merge-base", parent, proposed).strip()
+    expected = changed(ancestor, proposed)
+    actual = changed(parent, merged)
+    unexpected = (actual - expected) | (expected & changed(proposed, merged))
+    require(not unexpected, "合并内容与实测版本不一致，请同步后重提：" + ", ".join(sorted(unexpected)))
 
 
 def merged_changes(policy, old, new):
     """Check the actual integrated changes, including conflict resolutions."""
     if not old.strip("0"):
         return
+    if "review_board" in policy:
+        require(not git("log", "--first-parent", "--no-merges", "--grep=^提验 ", "--format=%H",
+                        old + ".." + new).strip(), "禁止直接快进提验分支，请按已验提交 --no-ff 合入")
     for line in git("rev-list", "--first-parent", "--merges", "--parents", old + ".." + new).splitlines():
         commit, parent, *others = line.split()
         require(len(others) == 1, "请一次只集成一名成员")
+        if "review_board" in policy:
+            name = check_approval(policy, parent, others[0])
+            verify_merge_tree(parent, others[0], commit)
+            validate_delta(policy, name, parent, commit)
+            continue
         refs = git("for-each-ref", "--format=%(refname:short)", "--points-at", others[0]).splitlines()
         if any(ref in refs for ref in (policy["remote"] + "/" + policy["base"], policy["release"],
                                       policy["remote"] + "/" + policy["release"])):
@@ -306,8 +397,9 @@ def merged_changes(policy, old, new):
 def push(policy):
     leads = (policy["base"], policy["release"])
     current = branch()
-    for line in sys.stdin:
-        local, sha, dest, old = line.split()
+    updates = [line.split() for line in sys.stdin]
+    pending = {dest: sha for _, sha, dest, _ in updates}
+    for local, sha, dest, old in updates:
         if dest.startswith("refs/tags/") and current in leads and local.startswith("refs/tags/"):
             continue
         require(dest.startswith("refs/heads/") and sha.strip("0"), "禁止代推其他引用或删除分支")
@@ -315,8 +407,13 @@ def push(policy):
         require(local == dest and (current == name or current in leads), "禁止跨分支推送")
         if name == policy["base"]:
             merged_changes(policy, old, sha)
-        elif name != policy["release"]:
-            review(policy, name, sha)
+        elif name == policy["release"]:
+            if "review_board" in policy:
+                base = pending.get("refs/heads/" + policy["base"]) or rev(policy["remote"] + "/" + policy["base"])
+                release_check(policy, old, sha, base)
+        else:
+            delivery = "review_board" not in policy or bool(submission_task(sha))
+            review(policy, name, sha, delivery=delivery)
 
 
 def safe_file(relative):
@@ -433,6 +530,7 @@ def main():
     check.add_argument("--head", default="HEAD")
     check.add_argument("--base")
     check.add_argument("--target")
+    check.add_argument("--approved", action="store_true", help="合入前核对负责人实测通过的确切版本")
     delete = sub.add_parser("cleanup")
     delete.add_argument("id")
     delete.add_argument("--accepted", action="store_true")
@@ -446,7 +544,13 @@ def main():
     if args.command == "install":
         install(policy_path, policy)
     elif args.command == "check":
-        review(policy, args.branch, args.head, args.base, args.target)
+        if args.approved:
+            require("review_board" in policy, "本项目没有启用负责人验收")
+            require(args.target in (None, policy["base"]), "成员只能合入 " + policy["base"])
+            base = rev(args.base or policy["remote"] + "/" + policy["base"])
+            check_approval(policy, base, rev(args.head), args.branch)
+        else:
+            review(policy, args.branch, args.head, args.base, args.target)
     elif args.command == "staged":
         staged(policy)
     elif args.command == "push":

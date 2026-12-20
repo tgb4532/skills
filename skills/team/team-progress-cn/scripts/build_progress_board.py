@@ -192,7 +192,144 @@ def report_changes(root, filename, member, head, base):
     return changes
 
 
-def inspect_branch(root, name, member, data, base_sha, remote, shallow):
+def review_policy(config):
+    """Optional display policy. Never modifies progress records or acceptance counts."""
+    if "review_queue" not in config:
+        return None
+    policy = config["review_queue"]
+    require(isinstance(policy, dict), "board.json review_queue 应为对象")
+    guard = policy.get("check_submissions", False)
+    require(type(guard) is bool, "board.json check_submissions 必须是布尔值")
+    returned, approved = {}, {}
+    for kind in ("returned", "approved"):
+        items = policy.get(kind, [])
+        require(isinstance(items, list), f"board.json review_queue.{kind} 应为数组")
+        for item in items:
+            require(isinstance(item, dict), f"board.json {kind} 须为对象")
+            fields(item, ["member", "head"], f"board.json {kind}")
+            require(re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", item["head"]),
+                    "board.json 请使用完整 Git 提交号")
+            if kind == "approved":
+                fields(item, ["task", "verification"], "board.json approved")
+                approved[item["member"], item["task"], item["head"]] = item["verification"]
+                continue
+            codes = item.get("tasks")
+            require(isinstance(codes, list) and codes and all(text(c) for c in codes),
+                    "board.json 退回记录必须指定任务编号")
+            for code in codes:
+                returned[item["member"], code] = item["head"]
+    return returned, approved, guard
+
+
+def check_submission(root, branch, target, sha, base):
+    """Check immutable Git objects using this skill's guard, never the submitted scripts."""
+    command = [sys.executable, "-I", "-B", "-X", "utf8",
+               str(Path(__file__).resolve().with_name("team_guard.py")),
+               "check", "--branch", branch, "--target", target, "--base", base, "--head", sha]
+    try:
+        result = subprocess.run(command, cwd=root, capture_output=True, encoding="utf8",
+                                errors="replace", timeout=60, check=False)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise ValueError(f"提交检查未完成，{exc}") from exc
+    require(result.returncode == 0, result.stderr.strip() or "提交检查未通过")
+
+
+def request_at(root, filename, member, sha, code):
+    blob = git(root, "show", f"{sha}:{FOLDER}/{filename}")
+    require(blob is not None, f"缺少 {filename}")
+    report = parse(blob, filename)
+    tasks = validate(report, filename)
+    require(report["id"] == member["id"] and report["branch"] == member["branch"],
+            f"{filename} 成员或分支字段不符")
+    task = next((r for r in tasks if r["id"] == code), None)
+    require(task is not None and task["status"] == "in_review" and text(task.get("evidence")),
+            "提验需要本人任务、in_review 和复验说明 evidence")
+    return task
+
+
+def requested_reviews(root, filename, member, head, base, policy, data):
+    """Use a single explicit request per task, pinned to its submitted revision."""
+    returned, approved, guard = policy
+    mid = member["id"]
+    log = git(root, "log", "--first-parent", "--no-merges", "--format=%H %s",
+              "--grep=^提验", f"{base}..{head}")
+    require(log is not None, f"{filename} 无法读取提验记录")
+    seen = set()
+    for line in log.decode("utf8", "replace").splitlines():
+        sha, _, subject = line.partition(" ")
+        match = re.fullmatch(r"提验\s+(\S+)", subject)
+        if not match or match[1] in seen:
+            continue
+        code = match[1]
+        seen.add(code)
+        stop = returned.get((mid, code))
+        try:
+            if stop:
+                if sha == stop:
+                    continue
+                # A rewritten history must not silently re-open a rejected task.
+                common = query(root, "merge-base", stop, sha)
+                require(common in (sha, stop), "退回版本与提验历史不连贯，请核对")
+                if common == sha:
+                    continue
+            task = request_at(root, filename, member, sha, code)
+            if guard:
+                check_submission(root, member["branch"], data["base"], sha, base)
+        except ValueError as exc:
+            data["review_issues"].append(f"{mid} {code} {sha[:7]}　{exc}")
+            continue
+        entry = {
+            "id": code, "title": task["title"], "kind": "重新提验" if stop else "提验",
+            "detail": task["evidence"], "owner": member["name"], "member": mid,
+            "branch": member["branch"], "priority": task.get("priority", "—"),
+            "hash": sha[:7], "commit": sha,
+        }
+        verification = approved.get((mid, code, sha))
+        if verification:
+            data["approved"].append(dict(entry, kind="通过待合入", detail=verification))
+        else:
+            data["changes"].append(entry)
+
+
+def integrated_approvals(root, name, member, base, policy):
+    """Only promote the exact approved, integrated task, leaving every profile untouched."""
+    returned, approved, _ = policy
+    tasks = {t["id"]: t for t in member["tasks"] if t["status"] == "in_review"}
+    for (mid, code, sha), verification in approved.items():
+        if mid != member["id"] or code not in tasks or not base:
+            continue
+        if query(root, "merge-base", sha, base) != sha:
+            continue
+        stop = returned.get((mid, code))
+        if stop and (stop == sha or query(root, "merge-base", stop, sha) != stop):
+            continue
+        if query(root, "log", "-1", "--format=%s", sha) != f"提验 {code}":
+            continue
+        record = request_at(root, name, member, sha, code)
+        if tasks[code] == record:
+            tasks[code].update(status="done", evidence=f"{sha[:7]} · {verification}")
+
+
+def resolved_dependencies(root, name, member, base, records):
+    """A fix only supersedes the matching historical report on a descendant baseline."""
+    notes = {}
+    blocked = {t["id"]: t for t in member["tasks"] if t["status"] == "blocked"}
+    for row in records:
+        require(isinstance(row, dict), "resolved_blockers 须为对象数组")
+        fields(row, ["member", "task", "head", "next_step"], "resolved_blockers")
+        sha, code = row["head"], row["task"]
+        require(re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", sha), "解阻记录请使用完整提交号")
+        if row["member"] != member["id"] or code not in blocked:
+            continue
+        if query(root, "merge-base", sha, base) != sha:
+            continue
+        original = git(root, "show", f"{sha}:{FOLDER}/{name}")
+        if original is not None and blocked[code] in parse(original, name).get("tasks", []):
+            notes[code] = sha[:7] + " · " + row["next_step"]
+    return notes
+
+
+def inspect_branch(root, name, member, data, base_sha, remote, shallow, policy=None):
     branch = member["branch"]
     is_base = branch == data["base"]
     ref, head = (
@@ -229,7 +366,7 @@ def inspect_branch(root, name, member, data, base_sha, remote, shallow):
     behind, ahead = map(int, counts)
     badges = []
     if ahead:
-        badges.append(f"待合入 {ahead}")
+        badges.append(f"分支独有 {ahead}" if policy is not None else f"待合入 {ahead}")
     if behind:
         badges.append(f"落后 {behind}")
     info.update(unmerged=ahead, behind=behind, label=" · ".join(badges) or "已同步")
@@ -237,9 +374,13 @@ def inspect_branch(root, name, member, data, base_sha, remote, shallow):
         info["note"] = "仅有本地分支"
     if ahead:
         try:
-            data["changes"].extend(report_changes(root, name, member, head, base_sha))
+            if policy is None:
+                data["changes"].extend(report_changes(root, name, member, head, base_sha))
+            elif ref != branch:
+                requested_reviews(root, name, member, head, base_sha, policy, data)
         except ValueError as exc:
-            info["note"] = f"自报未计入，{exc}"
+            label = "自报" if policy is None else "提验"
+            info["note"] = f"{label}未计入，{exc}"
 
 
 def load_board(root, args):
@@ -247,6 +388,7 @@ def load_board(root, args):
     config = {}
     if (folder / CONFIG).is_file() and not (args.integrated and args.base_ref):
         config = parse((folder / CONFIG).read_bytes(), CONFIG)
+    view_config = config
     base, remote = config.get("base", "develop"), config.get("remote", "origin")
     require(text(base) and text(remote), "board.json base 与 remote 须为非空文本")
     base_ref, base_sha = resolve(root, base, remote)
@@ -277,6 +419,14 @@ def load_board(root, args):
         base, remote = config.get("base", base), config.get("remote", remote)
     else:
         names = sorted(p.name for p in folder.glob("*.json"))
+    # On the lead's current branch, local display preferences can hide returned submissions
+    # before publication. Never borrow the worktree roster/status or alter historical queries.
+    local_view = (args.integrated and not args.base_ref and "review_queue" in view_config
+                  and query(root, "branch", "--show-current") == base)
+    selected = view_config if local_view else config
+    policy = review_policy(selected)
+    resolutions = selected.get("review_queue", {}).get("resolved_blockers", [])
+    require(isinstance(resolutions, list), "resolved_blockers 应为数组")
     release = config.get("release", "main")
     title = config.get("title", root.name)
     scene_priority = config.get("scene_priority", "—")
@@ -326,6 +476,9 @@ def load_board(root, args):
         "changes": [],
         "status_meta": META,
     }
+    if policy is not None:
+        data.update(explicit_reviews=True, review_issues=[], approved=[], resolved_blockers={},
+                    local_review_filter=local_view and view_config["review_queue"] != config.get("review_queue"))
     ids = {}
     shallow = query(root, "rev-parse", "--is-shallow-repository") == "true"
     for name in roster:
@@ -334,10 +487,19 @@ def load_board(root, args):
         for code in [m["id"], *(t["id"] for t in tasks)]:
             require(code not in ids, f"{name} 编号 {code} 与 {ids.get(code)} 重复")
             ids[code] = name
-        inspect_branch(root, name, m, data, base_sha, remote, shallow)
+        if policy is not None and not shallow and args.integrated:
+            # Local filters may defer a review, but only committed approvals count as done.
+            confirmed = review_policy(config)
+            if confirmed is not None:
+                integrated_approvals(root, name, m, base_sha, confirmed)
+            notes = resolved_dependencies(root, name, m, base_sha, resolutions)
+            if notes:
+                data["resolved_blockers"].update(notes)
+                m["_focus"] = " ".join(notes.values())
+        inspect_branch(root, name, m, data, base_sha, remote, shallow, policy)
         data["members"].append(m)
         for t in tasks:
-            if t["status"] == "blocked":
+            if t["status"] == "blocked" and t["id"] not in data.get("resolved_blockers", {}):
                 data["blockers"].append(
                     {
                         "id": t["id"],
@@ -376,6 +538,17 @@ def load_board(root, args):
     data["source"] = (
         f"集成快照 · {base_ref}" if args.integrated else "工作区预览 · 未确认集成"
     )
+    if policy is not None:
+        returned, approved, _ = policy
+        known = {m["id"] for m in data["members"]}
+        require(all(key[0] in known for key in (*returned, *approved)), "board.json 提验记录含未登记成员")
+        # Keep baseline totals intact. Exclude returned items only from the actionable inbox.
+        active = {(r["member"], r["id"]) for r in data["changes"] + data["approved"]}
+        data["returned_tasks"] = [
+            t["id"] for m in data["members"] for t in m["tasks"]
+            if t["status"] == "in_review" and (m["id"], t["id"]) in returned
+            and (m["id"], t["id"]) not in active
+        ]
     data["tasks"] = counts([t for m in data["members"] for t in m["tasks"]])
     data["acceptance"] = counts(data["scenes"])
     return data
@@ -399,6 +572,24 @@ def cell(value):
 
 
 def markdown(d):
+    explicit = d.get("explicit_reviews", False)
+    held = set(d.get("returned_tasks", []))
+    resolved = d.get("resolved_blockers", {})
+    passed = {row["id"] for row in d.get("approved", [])}
+    def display_status(task):
+        if task["id"] in resolved:
+            return "已解阻，待更新"
+        if task["id"] in held:
+            return "待重提"
+        if task["id"] in passed:
+            return "通过待合入"
+        return STATUS[task["status"]][0]
+
+    def review_label(tasks):
+        states = collections.Counter(display_status(t) for t in tasks if t["status"] == "in_review")
+        return " · ".join(f"{label} {states[label]}" for label in
+                          ("待复验", "待重提", "通过待合入") if states[label]) or "—"
+
     lines = [
         f"# {cell(d['title'])} · 团队进度",
         "",
@@ -419,12 +610,16 @@ def markdown(d):
 
     def summary(label, c):
         parts = [f"{STATUS[k][0]} {c[k]}" for k in STATUS if k != "done"]
+        if explicit and label == "团队任务" and c["in_review"]:
+            parts[0] = review_label(t for m in d["members"] for t in m["tasks"])
         lines.append(
             f"- **{label}**　{c['done']}/{c['total']} 已验收（{c['pct']:.1f}%）　"
             + " · ".join(parts)
         )
 
     summary("团队任务", d["tasks"])
+    if resolved:
+        lines.append(f"- **档案更正**　上列成员阻塞中有 {len(resolved)} 项已解阻，待本人更新。下方协调清单已排除。")
     if d["scenes"]:
         summary("逐场验收", d["acceptance"])
     lines.extend(["", "## 需要协调", ""])
@@ -442,7 +637,8 @@ def markdown(d):
         [
             "## 成员与分支",
             "",
-            "待合入为成员分支独有提交数，落后为基线独有提交数。未知表示缺少可靠的 Git 数据。",
+            ("分支独有和落后均为提交数，提验任务单列。成员档案与场次统计只取集成记录。" if explicit
+             else "待合入为成员分支独有提交数，落后为基线独有提交数。未知表示缺少可靠的 Git 数据。"),
             "",
         ]
     )
@@ -453,7 +649,7 @@ def markdown(d):
             [
                 m["name"],
                 f"{c['done']}/{c['total']} ({c['pct']:.1f}%)",
-                c["in_review"],
+                review_label(m["tasks"]) if explicit else c["in_review"],
                 c["in_progress"],
                 c["blocked"],
                 c["todo"],
@@ -465,7 +661,7 @@ def markdown(d):
         [
             "成员",
             "已验收",
-            "待复验",
+            "复验状态" if explicit else "待复验",
             "开发中",
             "阻塞",
             "未开始",
@@ -477,22 +673,28 @@ def markdown(d):
 
     lines.extend(
         [
-            "## 分支自报变动",
+            "## 成员提验" if explicit else "## 分支自报变动",
             "",
-            "以下仅列成员在自己分支上更新的档案，未计入上方验收数字。",
+            ("仅列主动提验的版本。日常推送和已退回项不列入，集成统计保持原值。"
+             + ("当前使用本地提验筛选。" if d.get("local_review_filter") else "")) if explicit
+            else "以下仅列成员在自己分支上更新的档案，未计入上方验收数字。",
             "",
         ]
     )
     if d["changes"]:
         table(
-            ["成员", "档案提交", "变动", "编号", "事项", "分支说明"],
+            ["成员", "提验提交" if explicit else "档案提交", "变动", "编号", "事项", "分支说明"],
             (
                 (c["owner"], c["hash"], c["kind"], c["id"], c["title"], c["detail"])
                 for c in d["changes"]
             ),
         )
     else:
-        lines.extend(["当前可比档案中未发现新增变动。", ""])
+        lines.extend(["当前没有新的提验任务。" if explicit else "当前可比档案中未发现新增变动。", ""])
+    if d.get("approved"):
+        lines.extend(["## 通过待合入", ""])
+        table(["成员", "任务", "已验提交", "复验依据"],
+              ((r["owner"], r["id"], r["hash"], r["detail"]) for r in d["approved"]))
     if d["scenes"]:
         lines.extend([f"## 逐场验收（{len(d['scenes'])} 场）", ""])
         table(
@@ -518,7 +720,7 @@ def markdown(d):
                 "",
                 f"- 档案更新　{cell(m.get('updated_at', '未填写'))}　·　{cell(m.get('role', ''))}",
                 f"- 最近提交　{g['hash']}　{cell(g['date'])}　{cell(g['subject'])}",
-                f"- 下一步　{cell(m.get('next_focus', '未填写'))}",
+                f"- 下一步　{cell(m.get('_focus') or m.get('next_focus', '未填写'))}",
                 "",
             ]
         )
@@ -529,9 +731,9 @@ def markdown(d):
                     t["id"],
                     t.get("milestone", "—"),
                     t.get("priority", "—"),
-                    STATUS[t["status"]][0],
+                    display_status(t),
                     t["title"],
-                    details(t),
+                    resolved.get(t['id']) or details(t),
                 )
                 for t in m["tasks"]
             ),
@@ -603,11 +805,13 @@ def main():
             return 0
         print(
             f"{data['source']}　{len(data['members'])} 人　{data['tasks']['total']} 项任务　"
-            f"{len(data['scenes'])} 场　{len(data['blockers'])} 项阻塞　{len(data['changes'])} 条分支变动"
+            f"{len(data['scenes'])} 场　{len(data['blockers'])} 项阻塞　{len(data['changes'])} 条{'成员提验' if data.get('explicit_reviews') else '分支变动'}"
         )
         for m in data["members"]:
             if m["_git"]["note"]:
                 print(f"{m['name']}　{m['_git']['note']}", file=sys.stderr)
+        for issue in data.get("review_issues", []):
+            print(f"提验未入队　{issue}", file=sys.stderr)
         if not args.check:
             publish(root, data)
         return 0

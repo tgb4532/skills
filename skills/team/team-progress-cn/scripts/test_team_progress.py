@@ -275,6 +275,138 @@ class TeamProgressTest(unittest.TestCase):
         self.assertEqual(preview["tasks"]["done"], 3)
         self.assertIn("预览", preview["source"])
 
+    def queue(self, **settings):
+        self.write("board.json", {"title": "主项目", "members": ["lead.json", "member1.json"],
+                                  "review_queue": settings})
+
+    def point_feature(self):
+        sha = self.git("rev-parse", "HEAD")
+        self.git("update-ref", "refs/remotes/origin/feat/member1", sha)
+        return sha
+
+    def test_resolved_dependency_requires_integrated_fix_and_unchanged_task(self):
+        self.seed()
+        m = member("member1", "M1-01", "任务甲")
+        m["tasks"][0].update(status="blocked", blocked_by="旧入口")
+        self.write("member1.json", m)
+        self.commit("blocked report")
+        self.git("switch", "-qc", "feat/member1")
+        self.git("commit", "--allow-empty", "-qm", "connect entry")
+        sha = self.point_feature()
+        self.git("switch", "-q", "develop")
+        self.queue(resolved_blockers=[dict(member="member1", task="M1-01", head=sha, next_step="请实测")])
+        self.assertEqual(len(self.snapshot("--integrated")["blockers"]), 1)
+        self.git("merge", "--ff-only", sha)
+        board = self.snapshot("--integrated")
+        self.assertFalse(board["blockers"])
+        self.assertIn("请实测", board["resolved_blockers"]["M1-01"])
+        self.assertEqual(board["tasks"]["done"], 1)
+        self.assertEqual(board["tasks"]["blocked"], 1)
+        m["tasks"][0]["blocked_by"] = "新阻塞"
+        self.write("member1.json", m)
+        self.commit("different blocker")
+        self.assertEqual(self.snapshot("--integrated")["blockers"][0]["why"], "新阻塞")
+
+    def test_return_then_resubmit_only_one_task_and_pin_approved_version(self):
+        self.seed()
+        m = member("member1", "M1-01", "任务甲")
+        m["tasks"][0].update(status="in_review", evidence="入口甲")
+        m["tasks"].append(dict(m["tasks"][0], id="M1-02", title="任务乙", evidence="入口乙"))
+        self.write("member1.json", m)
+        self.commit("integrated tasks")
+        self.git("switch", "-qc", "feat/member1")
+        self.git("commit", "--allow-empty", "-qm", "提验 M1-01")
+        self.git("commit", "--allow-empty", "-qm", "提验 M1-02")
+        first = self.point_feature()
+        self.git("switch", "-q", "develop")
+        returned = [dict(member="member1", head=first, tasks=["M1-01", "M1-02"])]
+        self.queue(returned=returned)
+        board = self.snapshot("--integrated")
+        self.assertTrue(board["local_review_filter"])
+        self.assertEqual(board["returned_tasks"], ["M1-01", "M1-02"])
+        self.assertEqual(board["changes"], [])
+        self.assertNotIn("explicit_reviews", self.snapshot("--integrated", "--base-ref", "HEAD"))
+        self.commit("reject old versions")
+        self.git("switch", "-q", "feat/member1")
+        m["next_focus"] = "日常更新"
+        m["tasks"][0]["evidence"] = "修复后按 F6"
+        self.write("member1.json", m)
+        self.commit("daily update")
+        self.point_feature()
+        self.assertFalse(self.snapshot("--integrated")["changes"])
+        self.git("commit", "--allow-empty", "-qm", "提验 M1-01")
+        sha = self.point_feature()
+        m["tasks"][0]["evidence"] = "尚未提验的下一版"
+        self.write("member1.json", m)
+        self.commit("ordinary push")
+        self.point_feature()
+        board = self.snapshot("--integrated")
+        self.assertEqual(board["returned_tasks"], ["M1-02"])
+        self.assertEqual([r["id"] for r in board["changes"]], ["M1-01"])
+        self.assertEqual(board["changes"][0]["commit"], sha)
+        self.assertEqual(board["changes"][0]["detail"], "修复后按 F6")
+        self.assertEqual(board["tasks"]["done"], 1)
+        self.git("switch", "-q", "develop")
+        self.queue(returned=returned, approved=[dict(member="member1", task="M1-01", head=sha,
+                                                    verification="已从场景复验")])
+        self.commit("verified exact version")
+        board = self.snapshot("--integrated")
+        self.assertFalse(board["changes"])
+        self.assertEqual(board["approved"][0]["commit"], sha)
+        self.assertEqual(board["tasks"]["done"], 1)
+        self.git("switch", "-q", "feat/member1")
+        self.git("commit", "--allow-empty", "-qm", "提验 M1-01")
+        next_sha = self.point_feature()
+        board = self.snapshot("--integrated")
+        self.assertNotEqual(next_sha, sha)
+        self.assertEqual([r["commit"] for r in board["changes"]], [next_sha])
+        self.assertFalse(board["approved"])
+        self.git("switch", "-q", "develop")
+        self.git("merge", "--no-ff", "-qm", "integrate", next_sha)
+        self.assertFalse(self.snapshot("--integrated")["changes"])
+
+    def test_review_requires_explicit_task_and_trusted_guard(self):
+        self.seed()
+        self.queue(check_submissions=True)
+        tools = self.root / "tools"
+        tools.mkdir()
+        policy = {"base":"develop", "release":"main", "remote":"origin",
+                  "godot_playtests":{}, "members":{"feat/member1":{
+                      "id":"member1","module":"art","allow":["art/"]}}}
+        (tools / "team_policy.json").write_text(json.dumps(policy), "utf8")
+        self.git("add", "tools")
+        self.commit("enable gate")
+        self.git("switch", "-qc", "feat/member1")
+        m = member("member1", "M1-01", "任务甲")
+        m["tasks"][0].update(status="in_review", evidence="入口甲")
+        self.write("member1.json", m)
+        self.commit("提验 M1-01")
+        valid = self.point_feature()
+        board = self.snapshot("--integrated")
+        self.assertEqual(board["review_issues"], [])
+        self.assertEqual(board["changes"][0]["commit"], valid)
+        self.git("commit", "--allow-empty", "-qm", "提验 M2-03")
+        self.point_feature()
+        board = self.snapshot("--integrated")
+        self.assertEqual([r["commit"] for r in board["changes"]], [valid])
+        self.assertIn("M2-03", board["review_issues"][0])
+        (self.root / "art").mkdir()
+        (self.root / "art" / "motion.gd").write_text("extends Node", "utf8")
+        self.git("add", "art")
+        self.commit("提验 M1-01")
+        self.point_feature()
+        board = self.snapshot("--integrated")
+        self.assertEqual(board["changes"], [])
+        self.assertIn("待补实机场景", str(board["review_issues"]))
+
+    def test_bad_review_config_cannot_overwrite_outputs(self):
+        self.seed()
+        self.generate()
+        self.queue(returned=[dict(member="member1", head="HEAD", tasks=["M1-01"])])
+        self.assert_rejected("board.json")
+        self.queue(approved=[dict(member="member1", head="1"*40, task="M1-01")])
+        self.assert_rejected("board.json")
+
     def test_branch_missing_behind_in_sync_and_invalid_base(self):
         self.seed()
         g = self.snapshot("--integrated")["members"][1]["_git"]
