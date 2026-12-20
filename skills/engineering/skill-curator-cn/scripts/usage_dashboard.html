@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>技能使用统计 · 本机快照</title>
+<style>
+:root{--ink:#142a42;--muted:#546b80;--line:#dbe5eb;--teal:#087767;--green:#148c79;--blue:#4165ad;--shade:#f0f5f8}
+*{box-sizing:border-box}
+body{margin:0;background:#f4f7fa;color:var(--ink);font:14px/1.5 "Segoe UI","Microsoft YaHei","PingFang SC",sans-serif;font-variant-numeric:tabular-nums}
+h1,h2,p{margin:0}h1{font-size:21px;line-height:1.4}h2{font-size:16px}small,.sub{font-size:12px;color:var(--muted)}
+svg{flex:none;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+button,select,input{font:inherit;color:inherit;min-width:0}
+button{border:0;cursor:pointer;padding:0;background:transparent}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #269780;outline-offset:2px}
+[hidden]{display:none!important}
+.wrap{width:min(1250px,94%);margin:auto;overflow-wrap:anywhere}
+header{background:white;border-bottom:1px solid var(--line)}
+header .wrap,.row,.filters,.heading,.split,.kpi,.local,.legend{display:flex;align-items:center;gap:12px}
+header .wrap,.heading,.split{justify-content:space-between;flex-wrap:wrap}
+header .wrap{padding:16px 0}.logo{background:#0f3340;border-radius:12px;padding:8px}
+.local{font-size:12px;color:var(--teal);background:#e7f6f1;border-radius:20px;padding:6px 12px;gap:6px;font-weight:600}
+.filters{margin:20px 0 16px;flex-wrap:wrap;gap:10px}
+.switch{display:flex;background:#e4ebf1;padding:3px;border-radius:9px;gap:2px}
+.switch button{font-size:13px;white-space:nowrap;padding:7px 17px;color:#425870;font-weight:600;border-radius:7px}
+.switch button[aria-pressed=true]{color:var(--teal);background:#fff;box-shadow:0 1px 4px #1024351c}
+select,input{background:white;border:1px solid #cedae3;border-radius:8px;font-size:13px;padding:8px 10px}
+select{width:193px;height:39px;text-overflow:ellipsis}#project{margin-left:auto}#reset{font-size:13px;color:var(--teal);padding:7px 4px}
+.box{background:white;border:1px solid var(--line);border-radius:13px;box-shadow:0 2px 4px #11264104;min-width:0;padding:20px}
+.summary,.panels{display:grid;gap:15px}
+.summary{grid-template-columns:repeat(4,minmax(0,1fr))}
+.kpi{justify-content:space-between;gap:8px;padding:17px 20px}
+.kpi b{font-size:30px;letter-spacing:-.03em;line-height:1.4;display:block}
+.kpi p{font-weight:600;color:#405771;font-size:13px}
+.kpi svg{width:42px;height:42px;padding:10px;border-radius:12px;color:var(--teal);background:#e6f6f2}
+.kpi:nth-child(2) svg{color:var(--blue);background:#ebf1ff}
+.kpi:nth-child(3) svg{color:#825790;background:#f6effa}
+.kpi:last-child svg{color:#986216;background:#fdf2df}
+.panels{grid-template-columns:minmax(0,1.8fr) minmax(0,1fr);margin:15px 0}
+.heading{margin-bottom:16px;gap:8px}
+.heading .switch button{padding:4px 10px;font-size:12px}
+.legend{font-size:12px;color:var(--muted);flex-wrap:wrap;gap:5px 13px}
+.dot:before{content:"";display:inline-block;vertical-align:baseline;width:9px;height:9px;border-radius:3px;background:var(--green);margin-right:6px}
+.dot.alt:before{background:#94b1e5}
+#trend{display:flex;position:relative;height:163px;margin:17px 0 0 32px;padding-bottom:23px}
+.grid{position:absolute;inset:0 0 23px;pointer-events:none}
+.grid div{position:absolute;left:0;right:0;border-top:1px dashed #dce7ed}
+.grid div:first-child{border-top:1px solid #cbdbe5}
+.grid span{position:absolute;font-size:11px;right:calc(100% + 6px);transform:translateY(-55%);color:var(--muted)}
+.day{position:relative;display:flex;justify-content:center;align-items:flex-end;gap:1px;flex:1 1 0;height:100%;cursor:crosshair}
+.day i{background:var(--green);width:36%;max-width:25px;border-radius:3px 3px 0 0}
+.day i+i{background:#94b1e5}
+.day:hover,.day:focus-visible{background:#0877670d;border-radius:5px}
+.day span{position:absolute;top:calc(100% + 6px);font-size:11px;color:var(--muted);white-space:nowrap}
+#readout{margin-left:auto;min-height:18px}
+.entries{display:grid;gap:15px}.entries button{text-align:left;width:100%}.entries button:hover strong{color:var(--teal)}
+.entries .split{flex-wrap:nowrap;align-items:baseline;gap:9px}.split small{flex:none;white-space:nowrap}
+.entries strong{font-size:13px;min-width:0;font-weight:600;overflow-wrap:anywhere}
+.track{display:block;background:#eff3f7;height:6px;border-radius:9px;overflow:hidden;margin-top:8px}
+.track i{display:block;height:100%;background:var(--blue);border-radius:9px;min-width:2px}
+#clients .track i{background:#4b9b95}
+#clients,#projects{max-height:335px;overflow:auto;padding:2px}
+#clients{max-height:216px}
+#search{width:min(100%,200px)}
+.key,.rank{display:grid;grid-template-columns:25px 1fr 54px 66px 87px;gap:9px;text-align:right;align-items:center}
+.key{text-align:right;padding:10px 5px;font-size:12px;color:var(--muted);background:#f4f7fa;border-radius:6px}
+.key span:nth-child(2),.rank .name{text-align:left}
+.rank{border-bottom:1px solid #e7eef3;padding:13px 5px;font-size:13px}
+.rank:last-child{border:0}
+.rank .track{height:4px;margin-top:5px}.rank .track i{background:var(--green)}
+.rank .name{font:13px/1.4 Consolas,monospace;overflow-wrap:anywhere}
+.position{font-size:12px;text-align:center;padding:2px;color:var(--muted)}
+.rank:nth-child(-n+3) .position{background:#e3f5f0;color:#086555;border-radius:5px;font-weight:600}
+#ranking{max-height:350px;overflow:auto}
+#unused{display:flex;flex-wrap:wrap;gap:8px;max-height:170px;overflow:auto}
+.chip{max-width:100%;padding:4px 10px;background:var(--shade);border-radius:7px;font:12px/1.6 Consolas,monospace;color:#455f73}
+.empty{text-align:center;font-size:13px;color:var(--muted);padding:32px 0}
+#empty{padding:12px;margin-top:15px;text-align:center;color:#556a7a}
+footer{padding:18px 0 30px}
+@media(max-width:950px){
+  .kpi{padding:15px}.kpi svg{display:none}.panels{grid-template-columns:minmax(0,1fr)}
+  select{width:150px}.switch button{padding-inline:10px}
+  #clients,#projects{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 28px}
+}
+@media(max-width:710px){
+  .wrap{width:92%}.summary{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .summary,.panels{gap:10px}.panels{margin:10px 0}.box{padding:15px}
+  .kpi b{font-size:26px}.kpi svg{display:block;width:32px;height:32px;padding:7px;align-self:flex-start}
+  .filters{margin:14px 0;gap:8px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}
+  .filters .switch{grid-column:1/-1}.filters button{flex:1}.filters select{width:100%;margin:0}
+  .local{font-size:0;padding:7px;gap:0}.row{gap:9px}h1{font-size:18px}
+  #clients,#projects{grid-template-columns:minmax(0,1fr)}
+  .key,.rank{grid-template-columns:21px 1fr 45px 54px;gap:6px}.key span:last-child,.rank .latest{display:none}
+  #search{width:130px}.legend{gap:5px 10px}#readout{width:100%;margin:2px 0 0}
+}
+@media(max-width:430px){
+  .kpi{position:relative}.kpi svg{position:absolute;right:12px;top:10px}
+  .day span{font-size:10px}.local{display:none}.day:first-of-type span{left:-5px}.day:last-child span{right:-6px}
+}
+@media(max-width:340px){.kpi svg{display:none}.switch button{padding-inline:5px}.box{padding:12px}}
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <div class="row">
+      <svg class="logo" viewBox="0 0 28 28" width="44" height="44" aria-hidden="true">
+        <path stroke="#55dcc0" stroke-width="4" d="M5 22v-7m9 7V6m9 16V11"/>
+        <circle fill="#fff" stroke="none" cx="5" cy="7" r="2.4"/>
+      </svg>
+      <div><h1>技能使用统计</h1><p class="sub" id="stamp"></p></div>
+    </div>
+    <div class="local">
+      <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></svg>
+      本机离线快照
+    </div>
+  </div>
+</header>
+<main class="wrap">
+  <section class="filters" aria-label="统计筛选">
+    <div role="group" class="switch" aria-label="时间范围">
+      <button data-days="1">今天</button><button data-days="7">近 7 天</button><button data-days="30">近 30 天</button><button data-days="0">全部</button>
+    </div>
+    <select id="project" aria-label="项目"></select>
+    <select id="client" aria-label="客户端"></select>
+    <button id="reset">重置</button>
+  </section>
+  <section class="summary" aria-label="使用概况" aria-live="polite">
+    <div class="box kpi"><div><p>记录轮次</p><b id="turns">0</b><small id="dayCount"></small></div>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-8l-6 4zM7 8h10m-10 5h6"/></svg>
+    </div>
+    <div class="box kpi"><div><p>技能调用</p><b id="calls">0</b><small id="average"></small></div>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-9 4 18 3-9h5"/></svg>
+    </div>
+    <div class="box kpi"><div><p>有记录的技能</p><b id="active">0</b><small id="installed"></small></div>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+    </div>
+    <div class="box kpi"><div><p>涉及项目</p><b id="projectCount">0</b><small id="clientCount"></small></div>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18V5a2 2 0 0 1 2-2h5l3 3h6a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM3 10h18"/></svg>
+    </div>
+  </section>
+  <p id="empty" class="box" role="status" hidden>此范围没有技能调用记录。可以更换筛选条件或查看全部时间。</p>
+  <div class="panels">
+    <section class="box">
+      <div class="heading"><h2>每日趋势</h2><div class="switch" role="group" aria-label="趋势天数"><button data-span="7">7 天</button><button data-span="30">30 天</button></div></div>
+      <div class="legend"><span class="dot">技能调用</span><span class="dot alt">记录轮次</span><span id="readout"></span></div>
+      <div id="trend" role="group" aria-label="每日技能调用次数与记录轮次"></div>
+      <p class="sub">趋势按选定项目和客户端展示，可单独切换天数。</p>
+    </section>
+    <section class="box">
+      <div class="heading"><h2>客户端分布</h2><span class="sub">点击筛选</span></div>
+      <div class="entries" id="clients"></div>
+    </section>
+    <section class="box">
+      <div class="heading"><h2>常用技能</h2><input type="search" id="search" aria-label="搜索技能排行" placeholder="搜索技能名称"></div>
+      <div class="key"><span>序</span><span>技能名称</span><span>次数</span><span>占比</span><span>最近调用</span></div>
+      <div id="ranking"></div>
+    </section>
+    <section class="box">
+      <div class="heading"><h2>项目分布</h2><span class="sub">点击筛选</span></div>
+      <div class="entries" id="projects"></div>
+    </section>
+  </div>
+  <section class="box">
+    <div class="heading"><h2>已发现且暂无记录 <small id="unusedCount"></small></h2><span class="sub">包含插件缓存，仅反映筛选范围内可识别的记录。</span></div>
+    <div id="unused"></div>
+  </section>
+  <footer class="sub">按本机时区的自然日统计。同一轮内重复使用同一技能计一次，使用不同技能分别计数。<span id="invalidDates"></span></footer>
+</main>
+<script>
+'use strict';
+const DATA = __USAGE_DATA__;
+const $ = id => document.getElementById(id);
+const esc = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const names = new Map(Object.entries({codex:'Codex',antigravity:'Antigravity',claude:'Claude Code',cursor:'Cursor',manual:'手动记录',unknown:'未知客户端'}));
+const label = key => names.get(key) || key;
+const two = n => String(n).padStart(2,'0');
+const dateKey = date => `${date.getFullYear()}-${two(date.getMonth()+1)}-${two(date.getDate())}`;
+const anchor = new Date(DATA.generated_at || Date.now());
+if (Number.isNaN(anchor.getTime())) anchor.setTime(Date.now());
+const dayAt = offset => dateKey(new Date(anchor.getFullYear(),anchor.getMonth(),anchor.getDate()+offset,12));
+const today = dayAt(0);
+const items = DATA.events.flatMap(e => {
+  const d = new Date(e.ts || NaN);
+  const day = Number.isNaN(d.getTime()) ? '' : dateKey(d);
+  const skills = Array.isArray(e.skills) ? [...new Set(e.skills.filter(Boolean))] : [];
+  return skills.length ? [{day, skills, project:e.project || '未知项目', client:e.client || 'unknown'}] : [];
+});
+const installed = [...new Set(DATA.installed)].sort();
+const incomplete = items.filter(e => !e.day).length;
+$('stamp').textContent = `生成于 ${today} ${two(anchor.getHours())}:${two(anchor.getMinutes())} · 本地时间`;
+if (incomplete) $('invalidDates').textContent = `另有 ${incomplete} 轮缺少有效日期，仅包含在全部时间内。`;
+const empty = message => `<p class="empty">${esc(message)}</p>`;
+const mark = (key, v) => document.querySelectorAll('[data-'+key+']').forEach(btn => btn.setAttribute('aria-pressed', Number(btn.dataset[key])===v));
+for (const key of ['project','client']) {
+  const select = $(key);
+  select.add(new Option(key==='project' ? '全部项目' : '全部客户端', ''));
+  for (const value of [...new Set(items.map(e => e[key]))].sort()) {
+    select.add(new Option(key==='project' ? value : label(value),value));
+  }
+  select.onchange = render;
+}
+let days = 30, span = 30, ranked = [], total = 0;
+function summarize(rows, key) {
+  const groups = new Map();
+  for (const e of rows) {
+    const g = groups.get(e[key]) || {name:e[key],turns:0,calls:0};
+    g.turns++;
+    g.calls += e.skills.length;
+    groups.set(g.name,g);
+  }
+  return groups;
+}
+const compare = (a,b) => b.calls-a.calls || a.name.localeCompare(b.name,'zh-CN');
+function distribution(groups,key) {
+  const box = $(key+'s');
+  const sorted = [...groups.values()].sort(compare);
+  box.innerHTML = sorted.map(g => `<button class="${key}" aria-pressed="${$(key).value===g.name}">
+    <span class="split"><strong>${esc(key==='client' ? label(g.name) : g.name)}</strong>
+    <small>${g.turns} 轮 · ${g.calls} 次</small></span>
+    <span class="track"><i style="width:${100*g.calls/total}%"></i></span></button>`).join('') || empty('当前没有记录');
+  box.querySelectorAll('button').forEach((btn,i) => btn.onclick = () => {
+    const select = $(key);
+    select.value = select.value===sorted[i].name ? '' : sorted[i].name;
+    render();
+  });
+}
+function chart(rows) {
+  mark('span',span);
+  const byDay = summarize(rows,'day');
+  const periods = Array.from({length:span},(_,i) => {
+    const name = dayAt(1-span+i);
+    return byDay.get(name) || {name,turns:0,calls:0};
+  });
+  const peak = Math.max(0,...periods.map(d => d.calls));
+  const step = Math.max(1,Math.ceil(peak/4));
+  const ceiling = step*4;
+  const grid = Array.from({length:5},(_,i) => `<div style="bottom:${25*i}%"><span>${i*step}</span></div>`).join('');
+  const info = d => `${d.name}　${d.calls} 次 · ${d.turns} 轮`;
+  const bar = n => `<i style="height:${n/ceiling*100}%;min-height:${n ? 2 : 0}px"></i>`;
+  const bars = periods.map((d,i) => {
+    const tick = span===7 || i%6===0 || i===span-1;
+    return `<button class="day" aria-label="${info(d)}">${bar(d.calls)}${bar(d.turns)}
+      ${tick ? '<span>'+d.name.slice(5).replace('-','/')+'</span>' : ''}</button>`;
+  });
+  $('trend').innerHTML = '<div class="grid" aria-hidden="true">'+grid+'</div>'+bars.join('');
+  const reset = () => $('readout').textContent = peak ? `近 ${span} 天 · 单日最高 ${peak} 次` : `近 ${span} 天暂无记录`;
+  $('trend').querySelectorAll('.day').forEach((el,i) => {
+    el.onmouseenter = el.onfocus = el.onclick = () => $('readout').textContent = info(periods[i]);
+    el.onmouseleave = el.onblur = reset;
+  });
+  reset();
+}
+function ranking() {
+  const query = $('search').value.trim().toLowerCase();
+  $('ranking').innerHTML = ranked.map((s,i) => !s.name.toLowerCase().includes(query) ? '' :
+    `<div class="rank"><span class="position">${i+1}</span>
+      <div class="name">${esc(s.name)}<div class="track"><i style="width:${100*s.calls/ranked[0].calls}%"></i></div></div>
+      <b>${s.calls}</b><small>${(s.calls*100/total).toFixed(1)}%</small><small class="latest">${s.last || '—'}</small></div>`
+  ).join('') || empty(query ? '没有匹配的技能' : '当前没有记录');
+}
+function render() {
+  mark('days',days);
+  const scoped = items.filter(e => (!$('project').value || $('project').value===e.project) && (!$('client').value || $('client').value===e.client));
+  const start = dayAt(1-days);
+  const rows = scoped.filter(e => !days || (e.day>=start && e.day<=today));
+  const projects = summarize(rows,'project'), clients = summarize(rows,'client');
+  const skills = new Map();
+  total = 0;
+  for (const row of rows) for (const name of row.skills) {
+    const skill = skills.get(name) || {name,calls:0,last:''};
+    if (row.day>skill.last) skill.last = row.day;
+    skill.calls++;
+    total++;
+    skills.set(name,skill);
+  }
+  $('empty').hidden = !!rows.length;
+  $('turns').textContent = rows.length;
+  $('dayCount').textContent = `有记录的日期 ${new Set(rows.map(e=>e.day).filter(Boolean)).size} 天`;
+  $('calls').textContent = total;
+  $('average').textContent = rows.length ? `平均每轮 ${(total/rows.length).toFixed(1)} 次` : '暂无记录';
+  $('active').textContent = skills.size;
+  $('installed').textContent = `已安装技能 ${installed.length} 个`;
+  $('projectCount').textContent = projects.size;
+  $('clientCount').textContent = `记录来源 ${clients.size} 种`;
+  chart(scoped);
+  distribution(clients,'client');
+  distribution(projects,'project');
+  ranked = [...skills.values()].sort(compare);
+  ranking();
+  const unused = installed.filter(s => !skills.has(s));
+  $('unusedCount').textContent = `${unused.length} 个`;
+  $('unused').innerHTML = unused.map(s => `<span class="chip">${esc(s)}</span>`).join('') ||
+    empty(installed.length ? '所有已发现的技能均有调用记录' : '没有发现已安装的技能');
+}
+document.querySelectorAll('[data-days]').forEach(btn => btn.onclick = () => {
+  days = Number(btn.dataset.days);
+  span = days && days<=7 ? 7 : 30;
+  render();
+});
+document.querySelectorAll('[data-span]').forEach(btn => btn.onclick = () => {
+  span = Number(btn.dataset.span);
+  render();
+});
+$('search').oninput = ranking;
+$('reset').onclick = () => {
+  $('search').value = $('project').value = $('client').value = '';
+  days = span = 30;
+  render();
+};
+render();
+</script>
+</body>
+</html>

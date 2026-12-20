@@ -41,7 +41,7 @@ flowchart LR
 | [`code-review-cn`](./skills/engineering/code-review-cn/SKILL.md) | **双轴代码审查器** | 基于真实 `git diff` 从「规格与桌面安全边界」和「TS 严谨度与资源清理」双轴审查，按 🔴必改 / 🟡建议 / 🟢亮点 分级输出 |
 | [`verify-before-done-cn`](./skills/engineering/verify-before-done-cn/SKILL.md) | **实证验收门禁** | 杜绝口头宣称“已修好”：强制要求静态检查（typecheck/lint/build）、行为与安全审查、Git 洁净度三层真实证据全部达标才准判通过 |
 | [`handoff-cn`](./skills/engineering/handoff-cn/SKILL.md) | **跨会话无损交接** | 跨天开发或长对话换新窗口时，基于真实 Git 状态与半成品清单生成精简交接单与一键启动词，10 秒无缝续上 |
-| [`skill-curator-cn`](./skills/engineering/skill-curator-cn/SKILL.md) | **上游寻源与精简策展员** | 动态读取 [`UPSTREAMS.md`](./UPSTREAMS.md)（可随时增删上游仓库）；对现有 Skill 不满意时去上游找灵感并先试跑，好用再经“查重合并 / 一进一出”门禁移植，防止同类 Skill 互相挤占 |
+| [`skill-curator-cn`](./skills/engineering/skill-curator-cn/SKILL.md) | **技能策展、兼容性与使用频率** | 维护[上游清单](./UPSTREAMS.md)，首次检查全部技能，之后只检查新增或失败项，按客户端和项目生成本机离线看板 |
 | [`godot-scene-art-cn`](./skills/engineering/godot-scene-art-cn/SKILL.md) | **Godot 3D 场景美术与验收** | 面向 Godot 4 风格化低模 3D 场景构建：坚持可视化 `.tscn` 优先、游玩机位看图验收与防遮挡构图，附带零依赖 Python 离线低模建模/烘焙/测量/取景通用脚本 |
 
 ### 三、团队协作（多人并行 · `skills/team/` · 1 个）
@@ -88,7 +88,7 @@ skills/
     │   │   └── SKILL.md
     │   ├── skill-curator-cn/
     │   │   ├── SKILL.md
-    │   │   └── scripts/skill_usage_stats.py
+    │   │   └── scripts/
     │   └── godot-scene-art-cn/
     │       ├── SKILL.md
     │       ├── references/
@@ -109,13 +109,21 @@ skills/
 npx skills add tgb4532/skills
 ```
 
-### 方式二：手动复制到本地 Agent 全局目录
+### 方式二　按客户端安装
 
-克隆仓库后：
-1. 将 `skills/learning/` 和 `skills/engineering/` 下的技能文件夹复制到：
-   - **Antigravity**：`~/.gemini/config/skills/`（Windows：`%USERPROFILE%\.gemini\config\skills\`）
-   - **Claude Code**：`~/.claude/skills/`
-2. （推荐）将 `rules/GEMINI.md` 复制到 **`~/.gemini/config/GEMINI.md`**，启用每轮末尾自动标注 `📌 本轮使用 Skill：...` 的调用追踪规则，方便持续优化迭代。
+复制 `skills/learning/`、`skills/engineering/` 和 `skills/team/` 中的各个技能目录到目标安装目录。请保留各自的 scripts、references 和模板。
+
+| 客户端 | 个人技能目录示例 | 常驻规则 |
+|---|---|---|
+| Codex | `~/.agents/skills/` | 将 [通用规则](rules/AGENTS.md) 合入 `~/.codex/AGENTS.md` |
+| Antigravity | `~/.gemini/config/skills/` | 将 [反重力规则](rules/GEMINI.md) 合入 `~/.gemini/config/GEMINI.md` |
+| Claude Code、Cursor 和其他智能体 | 客户端配置的技能目录 | 将 [通用规则](rules/AGENTS.md) 合入对应的全局指令，保留已有规则 |
+
+常驻规则负责每轮末尾列出实际使用的技能，无调用时显示“无”。首次按智能体检查所有可发现技能，以后只验新增和上次未通过的项。稳定路径上的普通升级不会自动全量复查。已有会话可能需要新开会话加载全局规则。
+
+### 本地自动统计
+
+进入已安装的 `skill-curator-cn/scripts/`，先运行 `python -B -X utf8 check_skill_compat.py --client codex`，客户端名按实际替换。Windows 运行 `.\install_usage_task.ps1` 开启每 5 分钟增量同步，停用时加 `-Remove`。同一台机器只需一份任务。也可以在任何支持 Python 3.10+ 的系统运行 `python -B -X utf8 skill_usage_stats.py sync`。打开 `~/.gemini/config/local-stats/skill-usage.html` 查看本机报告。旧日志原样保留，频率统计仪表盘只使用可识别的记录。详见 [统计与兼容性说明](skills/engineering/skill-curator-cn/SKILL.md)。
 
 ---
 
