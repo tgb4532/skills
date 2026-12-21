@@ -29,3 +29,4 @@
 | 2026-12-20 | 实战项目自研（已检视全部 4 个上游仓确认无零代码 Vibe Coding 保姆手册类技能） | 独立分类新增（`skills/team/`） | `vibe-playbook-cn` | 双文档分离（AI 技术蓝图 + 零代码导演手册）、两段式保底先行、按任务检索 Skill、选择专业软件并实操验证、Git 存盘/后悔药与 `.gitignore` 内部指导文档隔离 |
 | 2026-12-20 | `backnotprop/pstack` (`technical-writing`) & `mattpocock/skills` (`perfect-docs`) | 路径 A 合并升级 | `tutorial-author-cn` | 零前向引用学习顺序、禁虚词写具体后果、每版可见结果，以及升级 `diff` 上方「📍 本版改了哪里」逐处改动清单 |
 | 2026-12-21 | 本地使用复盘 | 精简现有能力 | `verify-before-done-cn`、`tutorial-author-cn`、`team-progress-cn`、`skill-curator-cn` | 审查和带教改为按需参考，团队入口拆分细则，通俗表达进入常驻规则。保留兼容性检查，停止使用频率采集。 |
+| 2026-12-21 | `openai/codex`、`backnotprop/pstack`、`mattpocock/skills`、`anthropics/claude-plugins-official`、Task Tree | [写作依据、快照和许可](skills/engineering/i-get-it/references/origins.md) | `i-get-it` | 交接时校对用户意图、决策、完整任务树和验收范围。按需询问，保留五份原稿，不注册逐轮事件。 |
