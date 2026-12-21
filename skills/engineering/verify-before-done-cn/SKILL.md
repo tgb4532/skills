@@ -1,6 +1,6 @@
 ---
 name: verify-before-done-cn
-description: 核验工程交付、提交范围和行为，或按要求做代码审查。普通问答跳过。
+description: 核验工程交付、变更与提交，按需审查代码。
 ---
 
 # 一次核验，多处复用

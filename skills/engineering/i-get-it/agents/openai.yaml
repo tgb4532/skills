@@ -1,7 +1,0 @@
-interface:
-  display_name: "i get it"
-  short_description: "从对话理解用户的做事方式，用任务树记住共同目标和整体进展"
-  default_prompt: "用 $i-get-it 从本次对话提炼我在意的事、确认的长期方向和实际进展，更新当前项目的个人记忆。"
-
-policy:
-  allow_implicit_invocation: false

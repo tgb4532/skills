@@ -1,6 +1,6 @@
 # 上游参考技能仓库清单（UPSTREAMS）
 
-> **用途**：供 [`skill-curator-cn`](./skills/engineering/skill-curator-cn/SKILL.md) 动态读取的外部灵感源登记表。
+> [技能维护](skills/management/skill-curator-cn/SKILL.md)在引入新能力时查阅此表。历史名称和路径对应当时的版本，当前入口见 [README](README.md)。
 > **核心原则**：**只登记、不直接全量安装**，避免几十个外部 Skill 挤占注意力或与本地 Skill 冲突。只有在本仓 Skill 解决不满意、且在真实任务中**试跑确认更好**时，才按查重门禁精选移植。
 
 ## 已登记上游仓库（可随时增删）
@@ -29,4 +29,13 @@
 | 2026-12-20 | 实战项目自研（已检视全部 4 个上游仓确认无零代码 Vibe Coding 保姆手册类技能） | 独立分类新增（`skills/team/`） | `vibe-playbook-cn` | 双文档分离（AI 技术蓝图 + 零代码导演手册）、两段式保底先行、按任务检索 Skill、选择专业软件并实操验证、Git 存盘/后悔药与 `.gitignore` 内部指导文档隔离 |
 | 2026-12-20 | `backnotprop/pstack` (`technical-writing`) & `mattpocock/skills` (`perfect-docs`) | 路径 A 合并升级 | `tutorial-author-cn` | 零前向引用学习顺序、禁虚词写具体后果、每版可见结果，以及升级 `diff` 上方「📍 本版改了哪里」逐处改动清单 |
 | 2026-12-21 | 本地使用复盘 | 精简现有能力 | `verify-before-done-cn`、`tutorial-author-cn`、`team-progress-cn`、`skill-curator-cn` | 审查和带教改为按需参考，团队入口拆分细则，通俗表达进入常驻规则。保留兼容性检查，停止使用频率采集。 |
-| 2026-12-21 | `openai/codex`、`backnotprop/pstack`、`mattpocock/skills`、`anthropics/claude-plugins-official`、Task Tree | [写作依据、快照和许可](skills/engineering/i-get-it/references/origins.md) | `i-get-it` | 交接时校对用户意图、决策、完整任务树和验收范围。按需询问，保留五份原稿，不注册逐轮事件。 |
+| 2026-12-21 | `openai/codex`、`backnotprop/pstack`、`mattpocock/skills`、`anthropics/claude-plugins-official`、Task Tree | [个人记忆](skills/memory/i-get-it/SKILL.md) | `i-get-it` | 从对话提炼用户意图、决定和长期方向，按需询问。现行版本已合并手动交接，去掉上游原稿，团队进度管理留在项目内。 |
+
+## 个人记忆的方法来源
+
+只留固定版本的原始链接供维护时复核。客户端不加载这些文件。
+
+- OpenAI Codex 的[记忆整理](https://github.com/openai/codex/blob/fe973433d0067549b7a9ac483af722466478017d/codex-rs/memories/write/templates/memories/consolidation.md#L335-L352)和[提问时机](https://github.com/openai/codex/blob/fe973433d0067549b7a9ac483af722466478017d/codex-rs/collaboration-mode-templates/templates/plan.md#L65-L96)。
+- pstack 的[习惯提炼](https://github.com/backnotprop/pstack/blob/f2dd90409226e7c4a5e8c5d7f989ac78c5b2efe5/skills/automate-me/SKILL.md)、[恢复工作](https://github.com/backnotprop/pstack/blob/f2dd90409226e7c4a5e8c5d7f989ac78c5b2efe5/skills/recall/SKILL.md)、[反思](https://github.com/backnotprop/pstack/blob/f2dd90409226e7c4a5e8c5d7f989ac78c5b2efe5/skills/reflect/SKILL.md)和[纠正](https://github.com/backnotprop/pstack/blob/f2dd90409226e7c4a5e8c5d7f989ac78c5b2efe5/skills/correct/SKILL.md)。
+- Matt Pocock 的[意图与范围](https://github.com/mattpocock/skills/blob/6634aff3416b6cd9cc6ac825ab68349096ff35eb/skills/productivity/teach/MISSION-FORMAT.md)、[决定与术语](https://github.com/mattpocock/skills/blob/6634aff3416b6cd9cc6ac825ab68349096ff35eb/skills/engineering/domain-modeling/SKILL.md)、[澄清分歧](https://github.com/mattpocock/skills/blob/6634aff3416b6cd9cc6ac825ab68349096ff35eb/skills/productivity/grilling/SKILL.md)和[工作交接](https://github.com/mattpocock/skills/blob/6634aff3416b6cd9cc6ac825ab68349096ff35eb/skills/productivity/handoff/SKILL.md)。
+- Anthropic 的[记录会话经验](https://github.com/anthropics/claude-plugins-official/blob/c9308d8f85c0dd11919e9c9620743e5246980241/plugins/claude-md-management/commands/revise-claude-md.md)。

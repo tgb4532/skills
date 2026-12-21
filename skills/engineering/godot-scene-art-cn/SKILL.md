@@ -1,6 +1,6 @@
 ---
 name: godot-scene-art-cn
-description: 制作或验收 Godot 3D 低模场景、离线建模、烘焙和实际镜头。项目有专用场景技能时优先用专用版。
+description: 制作与验收 Godot 低模场景、烘焙及实机画面。
 ---
 
 # Godot 3D 场景美术与看图验收（Godot Scene Art CN）
