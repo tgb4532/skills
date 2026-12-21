@@ -1,7 +1,0 @@
-interface:
-  display_name: "i get it"
-  short_description: "从对话提炼长期目标和个人偏好，按需更新项目记忆或交接工作"
-  default_prompt: "用 $i-get-it 从本次对话提炼我在意的事、确认的长期方向和实际进展，更新当前项目的个人记忆。"
-
-policy:
-  allow_implicit_invocation: false
