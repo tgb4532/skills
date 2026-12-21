@@ -11,7 +11,7 @@
 | thinking | [diagnosing-bugs-cn](skills/thinking/diagnosing-bugs-cn/SKILL.md) | 定位故障并复测 |
 | engineering | [godot-scene-art-cn](skills/engineering/godot-scene-art-cn/SKILL.md) | Godot 场景制作、烘焙和实机检查 |
 | engineering | [verify-before-done-cn](skills/engineering/verify-before-done-cn/SKILL.md) | 工程交付核验和[代码审查](skills/engineering/verify-before-done-cn/references/code-review.md) |
-| learning | [tutorial-author-cn](skills/learning/tutorial-author-cn/SKILL.md) | 技术教程、导读和[亲手编程](skills/learning/tutorial-author-cn/references/mentoring.md) |
+| learning | [tutorial-author-cn](skills/learning/tutorial-author-cn/SKILL.md) | 渐进式实战指南（硬编码构建/自检脚本）和[亲手编程](skills/learning/tutorial-author-cn/references/mentoring.md) |
 | learning | [vibe-playbook-cn](skills/learning/vibe-playbook-cn/SKILL.md) | 零基础学生用 AI 开发的操作手册 |
 | management | [skill-curator-cn](skills/management/skill-curator-cn/SKILL.md) | 技能查重、兼容检查和维护 |
 
