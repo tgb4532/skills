@@ -11,6 +11,7 @@
 | `backnotprop/pstack` | https://github.com/backnotprop/pstack | 土豆姐 `@poteto` 的 `pstack` 多 Agent 工程技能集（`/how`、`/why`、`/architect`、`/interrogate`、`unslop` 等） | `启用` | 反臃肿、硬约束与实证验收参考源 |
 | `poteto/how` | https://github.com/poteto/how | 土豆姐官方代码子系统与架构深度解析（`/how`） | `启用` | 开源代码库架构拆解参考源 |
 | `janestreet/agent_skills` | https://github.com/janestreet/agent_skills | 苏格拉底式诊断与 0～5 级掌握度图谱（`socratic-tutor`） | `启用` | 测验思维与掌握度标尺参考源 |
+| `hugohe3/ppt-master` | https://github.com/hugohe3/ppt-master | SVG 布局生成原生可编辑 PowerPoint 演示稿（`ppt-master`，MIT） | `启用` | 办公演示文稿制作技能源（跳过可选 AGPL 依赖 `PyMuPDF`） |
 
 ---
 
@@ -29,3 +30,4 @@
 | 2026-12-20 | 实战项目自研（已检视全部 4 个上游仓确认无零代码 Vibe Coding 保姆手册类技能） | 独立分类新增（`skills/team/`） | `vibe-playbook-cn` | 双文档分离（AI 技术蓝图 + 零代码导演手册）、两段式保底先行、按任务检索 Skill、选择专业软件并实操验证、Git 存盘/后悔药与 `.gitignore` 内部指导文档隔离 |
 | 2026-12-20 | `backnotprop/pstack` (`technical-writing`) & `mattpocock/skills` (`perfect-docs`) | 路径 A 合并升级 | `tutorial-author-cn` | 零前向引用学习顺序、禁虚词写具体后果、每版可见结果，以及升级 `diff` 上方「📍 本版改了哪里」逐处改动清单 |
 | 2026-12-21 | 本地使用复盘 | 精简现有能力 | `verify-before-done-cn`、`tutorial-author-cn`、`team-progress-cn`、`skill-curator-cn` | 审查和带教改为按需参考，团队入口拆分细则，通俗表达进入常驻规则。保留兼容性检查，停止使用频率采集。 |
+| 2026-12-31 | `hugohe3/ppt-master` (`26d5e4c`) | 独立分类新增（`skills/office/`） | `ppt-master` | 引入完整官方 MIT 技能包（保留 `LICENSE` 与校验门禁），用于生成高质量原生可编辑 `.pptx`；本机安装核心生成依赖，跳过可选 AGPL 依赖 `PyMuPDF`。 |
