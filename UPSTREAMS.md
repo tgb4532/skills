@@ -12,6 +12,7 @@
 | `poteto/how` | https://github.com/poteto/how | 土豆姐官方代码子系统与架构深度解析（`/how`） | `启用` | 开源代码库架构拆解参考源 |
 | `janestreet/agent_skills` | https://github.com/janestreet/agent_skills | 苏格拉底式诊断与 0～5 级掌握度图谱（`socratic-tutor`） | `启用` | 测验思维与掌握度标尺参考源 |
 | `hugohe3/ppt-master` | https://github.com/hugohe3/ppt-master | SVG 布局生成原生可编辑 PowerPoint 演示稿（`ppt-master`，MIT） | `启用` | 办公演示文稿制作技能源（跳过可选 AGPL 依赖 `PyMuPDF`） |
+| `op7418/Humanizer-zh` | https://github.com/op7418/Humanizer-zh | 中文改稿、保留作者语气与事实边界（MIT） | `启用` | 选用编辑方法，保留[原许可](skills/writing/humanizer-cn/LICENSE) |
 
 ---
 
@@ -31,3 +32,4 @@
 | 2026-12-20 | `backnotprop/pstack` (`technical-writing`) & `mattpocock/skills` (`perfect-docs`) | 路径 A 合并升级 | `tutorial-author-cn` | 零前向引用学习顺序、禁虚词写具体后果、每版可见结果，以及升级 `diff` 上方「📍 本版改了哪里」逐处改动清单 |
 | 2026-12-21 | 本地使用复盘 | 精简现有能力 | `verify-before-done-cn`、`tutorial-author-cn`、`team-progress-cn`、`skill-curator-cn` | 审查和带教改为按需参考，团队入口拆分细则，通俗表达进入常驻规则。保留兼容性检查，停止使用频率采集。 |
 | 2026-12-31 | `hugohe3/ppt-master` (`26d5e4c`) | 独立分类新增（`skills/office/`） | `ppt-master` | 引入完整官方 MIT 技能包（保留 `LICENSE` 与校验门禁），用于生成高质量原生可编辑 `.pptx`；本机安装核心生成依赖，跳过可选 AGPL 依赖 `PyMuPDF`。 |
+| 2026-12-31 | [Humanizer-zh](https://github.com/op7418/Humanizer-zh/blob/main/SKILL.md)（2026-09-23 修订，文件 Git 对象 `ef07b54da21a41d4a7e4fe0b0afb928f597eb684`） | 精简改编，新增 `skills/writing/` | `humanizer-cn` | 沿用事实、语气及编辑范围检查。演示稿另参考[宾州州立大学的技术演示指南](https://www.writing.engr.psu.edu/guidelines_AE_slides.pdf)。`ppt-master` 的中文文案步骤增加可选引用，更新上游时保留该行。 |

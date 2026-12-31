@@ -1,12 +1,12 @@
 # 中文 AI 助手技能库
 
-为 Codex、Antigravity（反重力）等 AI 助手整理的 9 个技能，覆盖需求对齐、调研、开发排错、Godot 场景美术、交付验证、实战教学与办公演示稿制作。可以按需安装，也可以单独使用[通用协作规则](rules/AGENTS.md)。
+为 Codex、Antigravity（反重力）等 AI 助手整理的 10 个技能，覆盖需求对齐、调研、开发排错、Godot 场景美术、交付验证、实战教学、中文写作与办公演示稿制作。可以按需安装，也可以单独使用[通用协作规则](rules/AGENTS.md)。
 
 **用户定方向、看效果、做取舍。** 助手主动完成已授权的工作，交付时说明实际变化、验证结果和仍需决定的事项。
 
 项目有专用技能时优先使用。已有上下文足够就直接工作，缺少信息或规则有变时再查相应章节。代码更新后重新验证。
 
-## 九个入口
+## 技能目录
 
 | 分类 | 技能 | 用途 |
 | --- | --- | --- |
@@ -18,11 +18,16 @@
 | learning | [tutorial-author-cn](skills/learning/tutorial-author-cn/SKILL.md) | 编写渐进式实战指南，用[构建脚本](skills/learning/tutorial-author-cn/scripts/build_tutorial.py)生成并自检教程，或[带读者亲手编程](skills/learning/tutorial-author-cn/references/mentoring.md) |
 | learning | [vibe-playbook-cn](skills/learning/vibe-playbook-cn/SKILL.md) | 零基础学生用 AI 开发的操作手册 |
 | management | [skill-curator-cn](skills/management/skill-curator-cn/SKILL.md) | 技能查重、兼容检查和维护 |
+| writing | [humanizer-cn](skills/writing/humanizer-cn/SKILL.md) | 中文去 AI 味，保留事实和作者语气。写[演示稿](skills/writing/humanizer-cn/references/presentation.md)时区分上屏内容、口播和排练步骤 |
 | office | [ppt-master](skills/office/ppt-master/SKILL.md) | 专业级 SVG 转原生可编辑 PowerPoint 演示稿制作（上游引入） |
 
 ## 安装与更新
 
 将所需的技能目录连同内部文件直接放到客户端技能目录。分类只用于源码仓库。例如安装后应为 `skills/research-cn/SKILL.md`。常驻规则只合入“个人技能约定”段，保留自己的其他配置。
+
+日常问答、提问、进度汇报和报错说明都沿用「个人技能约定」里的表达规则，无需逐轮加载技能。其他智能体也可以把这段合入自己的常驻指令。
+
+写稿或审稿可单独用 `humanizer-cn`。两个技能都装好后，`ppt-master` 在撰写中文内容时按需参考它。只换版式或要求原文不动时，跳过润色。
 
 | 客户端 | 技能目录 | 规则位置 |
 | --- | --- | --- |
