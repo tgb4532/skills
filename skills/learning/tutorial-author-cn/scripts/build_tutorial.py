@@ -37,6 +37,9 @@ BANNED_VAGUE_WORDS = (
 ELLIPSIS_IN_DIFF = re.compile(
     r"^[+\- ]\s*\d*\s*\|\s*(?://\s*\.\.\.|/\*\s*\.\.\.\s*\*/|#\s*\.\.\.|\.\.\.\s*$)"
 )
+CHINESE_COMMENT_IN_DIFF = re.compile(
+    r"(?://|/\*|#|--).*[\u4e00-\u9fff]"
+)
 
 
 def load_code(entry: dict[str, Any], spec_dir: Path) -> str:
@@ -405,21 +408,40 @@ def lint_markdown(text: str) -> list[str]:
             errors.append(f"缺少必填结构标记：{marker}")
 
     # Check prose (outside fenced code blocks) for vague buzzwords
+    # and enforce Chinese teaching comments on added code inside diff blocks.
     in_fence = False
     fence_lang = ""
+    diff_start_line = 0
+    diff_added_code = 0
+    diff_chinese_comments = 0
     for ln_no, line in enumerate(text.splitlines(), 1):
         stripped = line.strip()
         if stripped.startswith("```"):
             if not in_fence:
                 in_fence = True
                 fence_lang = stripped[3:].strip().lower()
+                if fence_lang == "diff":
+                    diff_start_line = ln_no
+                    diff_added_code = 0
+                    diff_chinese_comments = 0
             else:
+                if fence_lang == "diff" and diff_added_code >= 3 and diff_chinese_comments == 0:
+                    errors.append(
+                        f"第 {diff_start_line} 行 diff 代码块缺少中文教学注释：请在关键方法、公式或分支旁补充中文说明"
+                    )
                 in_fence = False
                 fence_lang = ""
             continue
         if in_fence:
-            if fence_lang == "diff" and ELLIPSIS_IN_DIFF.match(line):
-                errors.append(f"第 {ln_no} 行 diff 代码块内禁止使用省略号占位：{stripped}")
+            if fence_lang == "diff":
+                if ELLIPSIS_IN_DIFF.match(line):
+                    errors.append(f"第 {ln_no} 行 diff 代码块内禁止使用省略号占位：{stripped}")
+                if line.startswith("+"):
+                    body = line.split("|", 1)[1].strip() if "|" in line else line[1:].strip()
+                    if body:
+                        diff_added_code += 1
+                        if CHINESE_COMMENT_IN_DIFF.search(body):
+                            diff_chinese_comments += 1
         else:
             for word in BANNED_VAGUE_WORDS:
                 if word in line:

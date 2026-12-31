@@ -30,7 +30,15 @@ def sample_spec() -> dict:
                     "pain_title": "直接暴露字段被外部改坏",
                     "pain_code": "counter.Value = -999;",
                     "explanation": "先封装私有字段与递增方法。",
-                    "code": "public class Counter\n{\n    private int _v;\n    public void Inc() => _v++;\n}\n",
+                    "code": (
+                        "// 计数器核心类\n"
+                        "public class Counter\n"
+                        "{\n"
+                        "    private int _v;\n"
+                        "    // 递增计数值\n"
+                        "    public void Inc() => _v++;\n"
+                        "}\n"
+                    ),
                     "visible_result": "编译 0 Error。",
                 },
                 {
@@ -43,11 +51,15 @@ def sample_spec() -> dict:
                         {"match": "public int Value", "desc": "暴露只读属性与归零方法"}
                     ],
                     "code": (
+                        "// 计数器核心类\n"
                         "public class Counter\n"
                         "{\n"
                         "    private int _v;\n"
+                        "    // 只读暴露当前计数\n"
                         "    public int Value => _v;\n"
+                        "    // 递增计数值\n"
                         "    public void Inc() => _v++;\n"
+                        "    // 归零重置计数器\n"
                         "    public void Reset() => _v = 0;\n"
                         "}\n"
                     ),
@@ -81,9 +93,9 @@ class BuildTutorialTests(unittest.TestCase):
             )
             self.assertEqual(res.returncode, 0, res.stderr + res.stdout)
             md = out.read_text(encoding="utf-8")
-            self.assertIn("**第 4 行**：暴露只读属性", md)
-            self.assertIn("**第 6 行**：新增归零方法", md)
-            self.assertIn("+  4 |     public int Value => _v;", md)
+            self.assertIn("**第 5–6 行**：暴露只读属性", md)
+            self.assertIn("**第 9–10 行**：新增归零方法", md)
+            self.assertIn("+  6 |     public int Value => _v;", md)
 
     def test_uncovered_hunk_fails(self) -> None:
         spec = sample_spec()
@@ -116,6 +128,29 @@ class BuildTutorialTests(unittest.TestCase):
             self.assertIn("禁用导读体例用语", res.stderr)
             self.assertIn("空泛虚词", res.stderr)
             self.assertIn("禁止使用省略号占位", res.stderr)
+
+    def test_missing_chinese_comment_rejected_by_lint(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            md = Path(tmp) / "bare.md"
+            md.write_text(
+                "# 示例\n\n## 一、进度与目标\n\n"
+                "🧪 示例（不用写）\n\n📍 本版改了哪里\n\n"
+                "✍️ 动手写\n\n```diff\n"
+                "+1 | // English only comment\n"
+                "+2 | public class Demo\n"
+                "+3 | {\n"
+                "+4 |     public int X => 1;\n"
+                "+5 | }\n"
+                "```\n\n可见结果\n\n项目实战检验点\n",
+                encoding="utf-8",
+            )
+            res = subprocess.run(
+                [sys.executable, str(SCRIPT), "--lint", str(md)],
+                capture_output=True,
+                text=True,
+            )
+            self.assertNotEqual(res.returncode, 0)
+            self.assertIn("缺少中文教学注释", res.stderr)
 
 
 if __name__ == "__main__":
