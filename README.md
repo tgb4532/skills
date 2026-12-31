@@ -15,11 +15,13 @@
 | thinking | [diagnosing-bugs-cn](skills/thinking/diagnosing-bugs-cn/SKILL.md) | 定位故障并复测 |
 | engineering | [godot-scene-art-cn](skills/engineering/godot-scene-art-cn/SKILL.md) | Godot 场景制作、烘焙和实机检查 |
 | engineering | [verify-before-done-cn](skills/engineering/verify-before-done-cn/SKILL.md) | 工程交付核验和[代码审查](skills/engineering/verify-before-done-cn/references/code-review.md) |
-| learning | [tutorial-author-cn](skills/learning/tutorial-author-cn/SKILL.md) | 编写渐进式实战指南，用[构建脚本](skills/learning/tutorial-author-cn/scripts/build_tutorial.py)生成并自检教程，或[带读者亲手编程](skills/learning/tutorial-author-cn/references/mentoring.md) |
-| learning | [vibe-playbook-cn](skills/learning/vibe-playbook-cn/SKILL.md) | 零基础学生用 AI 开发的操作手册 |
+| learning | [tutorial-author-cn](skills/learning/tutorial-author-cn/SKILL.md) | [带读者亲手学编程](skills/learning/tutorial-author-cn/references/mentoring.md)，用[构建脚本](skills/learning/tutorial-author-cn/scripts/build_tutorial.py)生成并自检渐进式开发教程 |
+| learning | [vibe-playbook-cn](skills/learning/vibe-playbook-cn/SKILL.md) | 仅用于明确交给 AI 代做的任务，提供助手指令和人工验收步骤 |
 | management | [skill-curator-cn](skills/management/skill-curator-cn/SKILL.md) | 技能查重、兼容检查和维护 |
 | writing | [humanizer-cn](skills/writing/humanizer-cn/SKILL.md) | 中文去 AI 味，保留事实和作者语气。写[演示稿](skills/writing/humanizer-cn/references/presentation.md)时区分上屏内容、口播和排练步骤 |
 | office | [ppt-master](skills/office/ppt-master/SKILL.md) | 专业级 SVG 转原生可编辑 PowerPoint 演示稿制作（上游引入） |
+
+**写手册先分清谁动手。** “零基础”“保姆级”只决定写多细。学生本人参赛、练习或交接时，按现场顺序写清打开哪里、做什么、看到什么算成功、出错怎么恢复、下一位接什么。即使请 AI 编写这份手册，也不要把学生的操作换成提示词，或强套编程教程。
 
 ## 安装与更新
 
